@@ -12,6 +12,8 @@
 
 ## 🖼️ 界面预览
 
+![视频源配置效果图](assets/settings.png)
+
 ![主界面效果图](assets/home.jpg)
 
 ![播放界面效果图](assets/player.png)
