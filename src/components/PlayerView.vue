@@ -277,15 +277,34 @@ const initPlayer = (url: string) => {
               manifestLoadingTimeOut: 10000,
               fragLoadingTimeOut: 12000,
               xhrSetup: function (xhr: XMLHttpRequest, reqUrl: string) {
-                if (reqUrl.startsWith('https://') && /:\d+/.test(reqUrl) && !reqUrl.includes(':443')) {
-                  const fixedUrl = reqUrl.replace(/^https:/, 'http:');
-                  xhr.open('GET', fixedUrl, true);
+                let targetUrl = reqUrl;
+                if (targetUrl.startsWith('https://') && /:\d+/.test(targetUrl) && !targetUrl.includes(':443')) {
+                  targetUrl = targetUrl.replace(/^https:/, 'http:');
                 }
+
+                if (Capacitor.getPlatform() === 'web' && !targetUrl.includes('/api/proxy') && !targetUrl.includes('localhost:') && !targetUrl.includes('127.0.0.1')) {
+                  if (targetUrl.startsWith('http://')) {
+                    targetUrl = `/api/proxy/http/${targetUrl.slice(7)}`;
+                  } else if (targetUrl.startsWith('https://')) {
+                    targetUrl = `/api/proxy/https/${targetUrl.slice(8)}`;
+                  }
+                }
+
+                xhr.open('GET', targetUrl, true);
               }
             });
 
+            let finalUrl = videoUrl;
+            if (Capacitor.getPlatform() === 'web' && !finalUrl.includes('/api/proxy') && !finalUrl.includes('localhost:') && !finalUrl.includes('127.0.0.1')) {
+              if (finalUrl.startsWith('http://')) {
+                finalUrl = `/api/proxy/http/${finalUrl.slice(7)}`;
+              } else if (finalUrl.startsWith('https://')) {
+                finalUrl = `/api/proxy/https/${finalUrl.slice(8)}`;
+              }
+            }
+
             // 独占挂载 HLS 媒体流，绝不让 HTML5 Video 默认 src 双重加载
-            hlsInstance.loadSource(videoUrl);
+            hlsInstance.loadSource(finalUrl);
             hlsInstance.attachMedia(video);
 
             hlsInstance.on(Hls.Events.MANIFEST_PARSED, function (_, data) {
@@ -413,11 +432,15 @@ const handleKeyDown = (e: KeyboardEvent) => {
 };
 
 watch([() => props.videoUrl, () => props.currentLineIdx], ([newUrl]) => {
-  if (newUrl) initPlayer(newUrl);
+  if (newUrl) {
+    initPlayer(newUrl as string);
+  }
 });
 
 onMounted(() => {
-  initPlayer(props.videoUrl);
+  if (props.videoUrl) {
+    initPlayer(props.videoUrl);
+  }
   window.addEventListener('keydown', handleKeyDown);
 });
 

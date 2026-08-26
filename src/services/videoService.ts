@@ -1,16 +1,11 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { VideoDetail, VideoEpisode, VideoSourceLine } from '../types/video';
-
-const isDev = Boolean((import.meta as any).env?.DEV);
+import { SettingsService } from './settingsService';
 
 /**
- * pc_player 核心服务类 (带明确清晰度标识的 Web 专用全量开放 HTTPS CDN 视频源服务)
+ * pc_player 核心服务类 (动态读取用户配置的视频源服务)
  */
 export class VideoService {
-  // Web 专用开放视频源节点 (标准 HTTPS CDN 专线)
-  private static primaryEndpoint = isDev ? '/api/lz/api.php/provide/vod/' : 'https://cj.lziapi.com/api.php/provide/vod/'; // 💎 1080P 蓝光原画 CDN
-  private static guangsuEndpoint = isDev ? '/api/gs/api.php/provide/vod/' : 'https://api.guangsuapi.com/api.php/provide/vod/'; // ✨ 720P 高清专线
-  private static feifanEndpoint = isDev ? '/api/ff/api.php/provide/vod/' : 'https://api.ffzyapi.com/api.php/provide/vod/'; // ⚡ 1080P 极速专线
 
   /**
    * 1. 最近更新视频列表接口 (Web 端全网最新实时更新)
@@ -18,23 +13,23 @@ export class VideoService {
    */
   static async getLatestUpdates(page: number = 1): Promise<VideoDetail[]> {
     const p1 = String(page);
+    const activeSources = SettingsService.getActiveSources();
+    
+    if (activeSources.length === 0) {
+      console.warn('没有配置任何启用的视频源');
+      return [];
+    }
 
     try {
-      // 优先从全量 HTTPS 极速专线拉取最新更新列表
-      const data1 = await this.fetchMacCmsApi(this.primaryEndpoint, { ac: 'detail', h: '24', pg: p1 });
-
-      let results = [...data1];
-
-      // 若节点无响应，自动无缝降级至光速专线节点
-      if (results.length === 0) {
-        const bk1 = await this.fetchMacCmsApi(this.guangsuEndpoint, { ac: 'detail', h: '24', pg: p1 });
-        results = [...bk1];
-      }
-
-      // 若仍为空，尝试第三热备节点 (非凡极速专线)
-      if (results.length === 0) {
-        const ff1 = await this.fetchMacCmsApi(this.feifanEndpoint, { ac: 'detail', h: '24', pg: p1 });
-        results = [...ff1];
+      let results: VideoDetail[] = [];
+      
+      // 遍历启用的节点，直到有数据返回（相当于优雅降级）
+      for (const source of activeSources) {
+        const data = await this.fetchMacCmsApi(source, { ac: 'detail', h: '24', pg: p1 });
+        if (data && data.length > 0) {
+          results = [...data];
+          break; // 只要有一个节点成功返回了数据，就跳出
+        }
       }
 
       return this.deduplicateVideos(results);
@@ -55,17 +50,17 @@ export class VideoService {
       return this.getLatestUpdates(page);
     }
 
+    const activeSources = SettingsService.getActiveSources();
+    if (activeSources.length === 0) return [];
+
     try {
       const params = { ac: 'detail', wd: query, pg: String(page) };
       
-      // 全量并发搜索所有 CDN 专线节点
-      const [lz, gs, ff] = await Promise.all([
-        this.fetchMacCmsApi(this.primaryEndpoint, params),
-        this.fetchMacCmsApi(this.guangsuEndpoint, params),
-        this.fetchMacCmsApi(this.feifanEndpoint, params),
-      ]);
+      // 全量并发搜索所有已启用的节点
+      const promises = activeSources.map(source => this.fetchMacCmsApi(source, params));
+      const resultsArrays = await Promise.all(promises);
 
-      return this.mergeAndDeduplicateResults(lz, gs, ff);
+      return this.mergeAndDeduplicateResults(...resultsArrays);
     } catch (err) {
       console.error('[Web视频源] 搜索视频失败:', err);
       return [];
@@ -80,15 +75,15 @@ export class VideoService {
       return video;
     }
 
+    const activeSources = SettingsService.getActiveSources();
+    if (activeSources.length === 0) return video;
+
     try {
       const params = { ac: 'detail', wd: video.title.trim() };
-      const [lz, gs, ff] = await Promise.all([
-        this.fetchMacCmsApi(this.primaryEndpoint, params),
-        this.fetchMacCmsApi(this.guangsuEndpoint, params),
-        this.fetchMacCmsApi(this.feifanEndpoint, params),
-      ]);
+      const promises = activeSources.map(source => this.fetchMacCmsApi(source, params));
+      const resultsArrays = await Promise.all(promises);
 
-      const merged = this.mergeAndDeduplicateResults([video], lz, gs, ff);
+      const merged = this.mergeAndDeduplicateResults([video], ...resultsArrays);
       return merged.length > 0 ? merged[0] : video;
     } catch (e) {
       return video;
@@ -142,7 +137,8 @@ export class VideoService {
   /**
    * HTTP 请求解析 MacCMS 格式视频源
    */
-  private static async fetchMacCmsApi(endpoint: string, queryParams: Record<string, string>): Promise<VideoDetail[]> {
+  private static async fetchMacCmsApi(source: any, queryParams: Record<string, string>): Promise<VideoDetail[]> {
+    const endpoint = source.url;
     const queryString = new URLSearchParams(queryParams).toString();
     const fullUrl = `${endpoint}?${queryString}`;
 
@@ -175,7 +171,16 @@ export class VideoService {
 
       // 如果原生未响应或处于 Web / Electron 环境，使用标准 fetch 降级
       if (!data) {
-        const res = await fetch(fullUrl, {
+        const isDev = Boolean((import.meta as any).env?.DEV);
+        const isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+        let fetchUrl = fullUrl;
+        
+        // 在网页开发模式下，利用 Vite 配置的 universal proxy 彻底解决任意域名的跨域问题
+        if (isDev && !isElectron) {
+          fetchUrl = `/api/proxy?url=${encodeURIComponent(fullUrl)}`;
+        }
+
+        const res = await fetch(fetchUrl, {
           method: 'GET',
           headers: { 
             'Accept': 'application/json'
@@ -191,7 +196,7 @@ export class VideoService {
       }
 
       if (data && data.list && Array.isArray(data.list)) {
-        return data.list.map((item: any) => this.formatNativeAppItem(item));
+        return data.list.map((item: any) => this.formatNativeAppItem(item, source));
       }
       return [];
     } catch (err) {
@@ -217,10 +222,10 @@ export class VideoService {
   /**
    * 格式化视频数据模型 (包含更新时间与最新剧集集数)
    */
-  private static formatNativeAppItem(item: any): VideoDetail {
+  private static formatNativeAppItem(item: any, source?: any): VideoDetail {
     const rawPlayUrl = item.vod_play_url || '';
     const rawFromStr = item.vod_play_from || '极速专线';
-    const lines = this.parseAppPlayLines(rawPlayUrl, rawFromStr);
+    const lines = this.parseAppPlayLines(rawPlayUrl, rawFromStr, source?.parserUrl);
 
     let timeStr = item.vod_time || '';
     if (timeStr && timeStr.length >= 16) {
@@ -253,11 +258,11 @@ export class VideoService {
   /**
    * 解析 Web 专用多线路与剧集 m3u8 链接 (动态格式化专线名称与编号)
    */
-  private static parseAppPlayLines(rawStr: string, fromStr: string): VideoSourceLine[] {
-    if (!rawStr) return [];
+  private static parseAppPlayLines(playUrl: string, fromStr: string, parserUrl?: string): VideoSourceLine[] {
+    if (!playUrl) return [];
 
     const lineSources = fromStr.split('$$$');
-    const lineUrls = rawStr.split('$$$');
+    const lineUrls = playUrl.split('$$$');
     const result: VideoSourceLine[] = [];
 
     const sourceNameMap: Record<string, string> = {
@@ -321,7 +326,7 @@ export class VideoService {
       });
 
       if (epList.length > 0) {
-        result.push({ sourceName: finalName, episodes: epList });
+        result.push({ sourceName: finalName, episodes: epList, parserUrl });
       }
     });
 

@@ -5,6 +5,7 @@ export interface VideoEpisode {
 
 export interface VideoSourceLine {
   sourceName: string; // 线路名称，如 "高清主源", "备用专线"
+  parserUrl?: string; // 该线路对应的解析接口 URL
   episodes: VideoEpisode[];
 }
 

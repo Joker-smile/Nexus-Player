@@ -12,8 +12,8 @@
     "build:win": "node -e \"try{require('child_process').execSync('taskkill /F /IM NexusPlayer.exe /T 2>nul')}catch(e){}\" && vite build && electron-builder --win portable dir",
     "build:mac": "vite build && electron-builder --mac zip dmg dir",
     "build:all": "vite build && electron-builder --win portable dir --mac zip dmg dir",
-    "cap:sync": "vite build && npx cap sync android",
-    "cap:open": "npx cap open android"
+    "cap:sync": "vite build && pnpm exec cap sync android",
+    "cap:open": "pnpm exec cap open android"
   },
   "build": {
     "appId": "com.nexus.player",

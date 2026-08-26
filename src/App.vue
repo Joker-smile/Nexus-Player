@@ -31,6 +31,7 @@
       </div>
 
       <div class="header-actions">
+        <button class="icon-btn" @click="showSettingsModal = true" title="配置视频源">⚙️ 设置</button>
         <button class="icon-btn fav-btn" @click="openFavoritesModal" title="查看我的追番收藏">
           ❤️ 我的追番 <span class="nav-badge">{{ favoritesCount }}</span>
         </button>
@@ -49,6 +50,13 @@
       @selectVideo="selectVideo"
       @continueHistory="continueFromHistory"
       @libraryChanged="favoritesVersion++; refreshLibraryCounts()"
+    />
+
+    <!-- 4. 设置与视频源弹窗 -->
+    <SettingsModal
+      :visible="showSettingsModal"
+      @close="showSettingsModal = false"
+      @saved="handleSettingsSaved"
     />
 
     <!-- 主体区域 -->
@@ -253,6 +261,8 @@ import { App as CapacitorApp } from '@capacitor/app';
 import PlayerView from './components/PlayerView.vue';
 import TitleBar from './components/TitleBar.vue';
 import UserLibraryModal from './components/UserLibraryModal.vue';
+import SettingsModal from './components/SettingsModal.vue';
+import { SettingsService } from './services/settingsService';
 
 // 响应式状态
 const isElectron = ref(typeof window !== 'undefined' && Boolean((window as any).electronAPI));
@@ -273,6 +283,12 @@ const currentInitialTime = ref(0);
 // 追番与历史记录弹窗
 const showLibraryModal = ref(false);
 const libraryInitialTab = ref<'favorites' | 'history'>('favorites');
+
+const showSettingsModal = ref(false);
+
+const handleSettingsSaved = () => {
+  loadLatestUpdates(1);
+};
 
 const favoritesCount = ref(0);
 const historyCount = ref(0);
@@ -730,6 +746,11 @@ onMounted(() => {
   if (restored) {
     console.log('成功从本地恢复上次刷新前的播放界面！');
   }
+  
+  if (SettingsService.isUsingDefaultSources()) {
+    showSettingsModal.value = true;
+  }
+  
   window.addEventListener('scroll', handleScroll);
 
   if (Capacitor.isNativePlatform()) {
@@ -814,15 +835,18 @@ onBeforeUnmount(() => {
 }
 
 .search-box {
-  width: 420px;
-  height: 38px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--border-color);
-  border-radius: 20px;
   display: flex;
   align-items: center;
-  padding: 0 6px 0 14px;
-  transition: all 0.3s;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  padding: 4px 6px 4px 16px;
+  flex: 1;
+  max-width: 500px;
+  min-width: 200px;
+  transition: all 0.3s ease;
+  position: relative;
+  flex-shrink: 1;
 }
 
 .search-box:focus-within {
@@ -880,6 +904,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .header-actions .icon-btn {
