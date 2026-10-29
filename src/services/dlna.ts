@@ -103,7 +103,7 @@ export class DlnaService {
     };
   }
 
-  public async playVideo(device: DlnaDevice, videoUrl: string, title: string = 'Video') {
+  public async playVideo(device: DlnaDevice, videoUrl: string, _title: string = 'Video') {
     // 1. SetAVTransportURI
     const setUriSoap = `<?xml version="1.0" encoding="utf-8"?>
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">

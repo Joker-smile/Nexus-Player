@@ -84,7 +84,7 @@
     "@capacitor/cli": "^8.5.0",
     "@capacitor/core": "^8.5.0",
     "artplayer": "^5.1.6",
-    "hls.js": "^1.5.8",
+    "hls.js": "^1.7.3",
     "lucide-vue-next": "^0.344.0",
     "vue": "^3.4.21"
   },

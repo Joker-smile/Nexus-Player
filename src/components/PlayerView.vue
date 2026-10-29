@@ -1,23 +1,27 @@
 <template>
   <div class="player-container">
-    <!-- 顶部播放栏 -->
-    <div class="player-header">
+    <!-- 顶部播放栏 (点播时显示，直播由 TV OSD 取代以获得 100% 全屏视觉) -->
+    <div v-if="!isLive" class="player-header">
       <div class="left-actions">
         <button class="back-btn" @click="$emit('close')" title="返回列表 (Esc)">
           ← 返回列表
         </button>
         <div class="playing-info">
-          <span class="playing-dot"></span>
+          <span class="playing-dot" :class="{ 'live-dot': isLive }"></span>
           <span class="playing-title">{{ title }}</span>
-          <span class="playing-ep" v-if="epName"> - {{ epName }}</span>
-          <span class="source-badge" v-if="sourceName">📡 源: {{ sourceName }}</span>
+          <span class="live-tag" v-if="isLive">🔴 电视直播</span>
+          <span class="playing-ep" v-else-if="epName"> - {{ epName }}</span>
+          <span class="source-badge" v-if="sourceName">📡 {{ sourceName }}</span>
           <span class="quality-badge" :class="qualityClass">
             {{ currentQualityText }}
           </span>
         </div>
       </div>
       <div class="right-actions">
-        <span class="shortcut-tip" title="快捷键: [空格] 暂停/播放 | [←/→] 快退/快进 5s | [↑/↓] 音量 | [F] 全屏">
+        <button v-if="isLive" class="refresh-live-btn" @click="handleManualRetry" title="直链过期或画面卡顿？点击立即强制刷新直链">
+          🔄 强制刷新直链
+        </button>
+        <span class="shortcut-tip" title="快捷键: [空格] 暂停/播放 | [←/→] 快退/快进 15s | [↑/↓] 音量 | [F] 全屏">
           ⌨️ 快捷键支持
         </span>
         <button class="close-btn" @click="$emit('close')" title="关闭播放器 (Esc)">✕</button>
@@ -31,7 +35,10 @@
         <div class="error-box glass-panel">
           <div class="error-icon">⚠️</div>
           <p class="error-msg">{{ errorMessage }}</p>
-          <button class="retry-btn" @click="$emit('autoSwitchLine')">
+          <button v-if="isLive" class="retry-btn live-refresh-btn" @click="handleManualRetry">
+            🔄 立即强制刷新直链
+          </button>
+          <button v-else class="retry-btn" @click="$emit('autoSwitchLine')">
             🔄 切换备用线路
           </button>
         </div>
@@ -41,6 +48,14 @@
       <div v-if="resumeTip" class="resume-tip-banner">
         <span>⏩ {{ resumeTip }}</span>
       </div>
+
+      <!-- 遥控快进/快退浮层提示 (电视大屏模式) -->
+      <transition name="fade">
+        <div v-if="seekTip" class="seek-tip-banner glass-panel">
+          <span class="seek-icon">{{ seekTipDirection === 'forward' ? '⏩' : '⏪' }}</span>
+          <span class="seek-text">{{ seekTip }}</span>
+        </div>
+      </transition>
 
       <div ref="artRef" class="artplayer-app"></div>
 
@@ -71,16 +86,31 @@ const props = defineProps<{
   lines?: any[];
   currentLineIdx?: number;
   initialTime?: number;
+  isLive?: boolean;
+  liveChannelId?: number;
 }>();
 
-const emit = defineEmits(['close', 'ended', 'autoSwitchLine', 'switchLine', 'timeUpdate']);
+const emit = defineEmits(['close', 'ended', 'autoSwitchLine', 'switchLine', 'timeUpdate', 'refreshLiveStream']);
 
 const artRef = ref<HTMLDivElement | null>(null);
 const currentQualityText = ref('加载中...');
 const realHeight = ref(0);
 const errorMessage = ref('');
 const resumeTip = ref('');
+const seekTip = ref('');
+const seekTipDirection = ref<'forward' | 'backward'>('forward');
+let seekTipTimer: any = null;
 const showDlnaModal = ref(false);
+const liveRetryCount = ref(0);
+
+const isElectronEnv = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+const isDevEnv = Boolean((import.meta as any).env?.DEV);
+
+const handleManualRetry = () => {
+  liveRetryCount.value = 0;
+  errorMessage.value = '正在重新拉取最新直链...';
+  emit('refreshLiveStream');
+};
 
 let instance: Artplayer | null = null;
 let hlsInstance: Hls | null = null;
@@ -163,23 +193,235 @@ const destroyPlayer = () => {
   }
 };
 
+const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
+  // 开启 Pitch 原生防变声，锁死 1.0 音频输出保真
+  video.preservesPitch = true;
+  if ('webkitPreservesPitch' in video) {
+    (video as any).webkitPreservesPitch = true;
+  }
+  if ('mozPreservesPitch' in video) {
+    (video as any).mozPreservesPitch = true;
+  }
+
+  const onLoadedMetadata = () => {
+    if (timeoutTimer) clearTimeout(timeoutTimer);
+    errorMessage.value = '';
+    realHeight.value = video.videoHeight;
+    currentQualityText.value = getHonestQualityLabel(video.videoHeight);
+  };
+  video.removeEventListener('loadedmetadata', onLoadedMetadata);
+  video.addEventListener('loadedmetadata', onLoadedMetadata, { once: true });
+
+  const onPlaying = () => {
+    if (timeoutTimer) clearTimeout(timeoutTimer);
+    errorMessage.value = '';
+    if (video.videoHeight > 0) {
+      realHeight.value = video.videoHeight;
+      currentQualityText.value = getHonestQualityLabel(video.videoHeight);
+    }
+  };
+  video.removeEventListener('playing', onPlaying);
+  video.addEventListener('playing', onPlaying);
+
+  // 检测纯音频无画面情况 (部分 HEVC 频道设备无硬件解码)
+  if (props.isLive) {
+    setTimeout(() => {
+      if (video && !video.paused && video.readyState >= 3 && video.videoHeight === 0 && !errorMessage.value) {
+        errorMessage.value = '⚠️ 该频道为 HEVC/H.265 编码，当前设备暂未支持该硬件解码 (仅有声音无画面)，建议切换其他 H.264 频道。';
+      }
+    }, 6000);
+  }
+
+  if (Hls.isSupported()) {
+    if (hlsInstance) {
+      try {
+        hlsInstance.stopLoad();
+        hlsInstance.detachMedia();
+        hlsInstance.destroy();
+      } catch (e) {}
+      hlsInstance = null;
+    }
+
+    const isLive = Boolean(props.isLive);
+
+    // 精细化调校 Hls.js：主线程解复用、稳定缓冲防 404
+    hlsInstance = new Hls({
+      enableWorker: false, // 禁用 Worker 避免移动端/Chromium 跨线程通信引起音画不同步及缓冲空洞
+      lowLatencyMode: false, // IPTV 为标准切片流，关闭低延迟以获得最平滑缓冲
+      backBufferLength: isLive ? 60 : 30,
+      maxBufferLength: isLive ? 40 : 30,
+      maxMaxBufferLength: isLive ? 60 : 60,
+      maxBufferSize: 60 * 1000 * 1000,
+      liveSyncDurationCount: isLive ? 2 : 3, // 缓冲 2 个分片快速起播，杜绝 40s 长时间等待转圈
+      liveMaxLatencyDurationCount: isLive ? 6 : 8,
+      startFragPrefetch: true,
+      maxBufferHole: 0.5, // 容忍 0.5 秒空隙自动跳过，防止转圈卡死
+      highBufferWatchdogPeriod: 2,
+      nudgeMaxRetry: 10,
+      nudgeOffset: 0.2,
+      maxAudioFramesDrift: 1,
+      manifestLoadingTimeOut: 12000,
+      manifestLoadingMaxRetry: 2,
+      manifestLoadingRetryDelay: 500,
+      fragLoadingTimeOut: 20000,
+      fragLoadingMaxRetry: 2,
+      fragLoadingRetryDelay: 500,
+      xhrSetup: function (xhr: XMLHttpRequest, reqUrl: string) {
+        let targetUrl = reqUrl;
+        if (targetUrl.startsWith('https://') && /:\d+/.test(targetUrl) && !targetUrl.includes(':443')) {
+          targetUrl = targetUrl.replace(/^https:/, 'http:');
+        }
+
+        // Web 开发调试代理支持
+        if (!isElectronEnv && !Capacitor.isNativePlatform() && isDevEnv && !targetUrl.includes('/api/proxy') && !targetUrl.includes('localhost:') && !targetUrl.includes('127.0.0.1')) {
+          if (targetUrl.startsWith('http://')) {
+            targetUrl = `/api/proxy/http/${targetUrl.slice(7)}`;
+          } else if (targetUrl.startsWith('https://')) {
+            targetUrl = `/api/proxy/https/${targetUrl.slice(8)}`;
+          }
+        }
+
+        if (targetUrl !== reqUrl) {
+          xhr.open('GET', targetUrl, true);
+        }
+      }
+    });
+
+    const masterQuery = (rawUrl.includes('?') && !rawUrl.includes('127.0.0.1:')) ? rawUrl.slice(rawUrl.indexOf('?')) : '';
+
+    const appendMasterDetails = (details: any) => {
+      if (!masterQuery || !details) return;
+      if (Array.isArray(details.fragments)) {
+        details.fragments.forEach((frag: any) => {
+          if (frag && frag.url && !frag.url.includes('?')) {
+            frag.url += masterQuery;
+          }
+          if (frag && frag.relurl && !frag.relurl.includes('?')) {
+            frag.relurl += masterQuery;
+          }
+        });
+      }
+      if (details.initSegment) {
+        const init = details.initSegment;
+        if (init.url && !init.url.includes('?')) init.url += masterQuery;
+        if (init.relurl && !init.relurl.includes('?')) init.relurl += masterQuery;
+      }
+    };
+
+    hlsInstance.on(Hls.Events.LEVEL_LOADED, function (_, data) {
+      if (data?.details) {
+        appendMasterDetails(data.details);
+      }
+    });
+
+    hlsInstance.on(Hls.Events.LEVEL_UPDATED, function (_, data) {
+      if (data?.details) {
+        appendMasterDetails(data.details);
+      }
+    });
+
+    let finalUrl = rawUrl;
+    if (!isElectronEnv && !Capacitor.isNativePlatform() && isDevEnv && !finalUrl.includes('/api/proxy') && !finalUrl.includes('localhost:') && !finalUrl.includes('127.0.0.1')) {
+      if (finalUrl.startsWith('http://')) {
+        finalUrl = `/api/proxy/http/${finalUrl.slice(7)}`;
+      } else if (finalUrl.startsWith('https://')) {
+        finalUrl = `/api/proxy/https/${finalUrl.slice(8)}`;
+      }
+    }
+
+    // 挂载 HLS 媒体流
+    hlsInstance.loadSource(finalUrl);
+    hlsInstance.attachMedia(video);
+
+    hlsInstance.on(Hls.Events.MANIFEST_PARSED, function (_, data) {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      errorMessage.value = '';
+      liveRetryCount.value = 0;
+
+      if (data.levels && data.levels.length > 0) {
+        hlsInstance!.currentLevel = data.levels.length - 1;
+      }
+      
+      if (props.isLive) {
+        video.play().catch(() => {});
+      }
+    });
+
+    hlsInstance.on(Hls.Events.FRAG_LOADED, function () {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      errorMessage.value = '';
+      liveRetryCount.value = 0;
+    });
+
+    hlsInstance.on(Hls.Events.ERROR, function (_, data) {
+      if (data.fatal) {
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          console.warn('HLS 媒体解密/解码异常，尝试自动恢复:', data.details);
+          hlsInstance?.recoverMediaError();
+        } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          console.warn('HLS 网络连接异常，尝试重连:', data.details);
+          hlsInstance?.startLoad();
+        } else {
+          console.warn('HLS 遇到致命异常:', data.details);
+          if (props.isLive) {
+            if (liveRetryCount.value < 2) {
+              liveRetryCount.value++;
+              errorMessage.value = `直播直链加载异常 (正在重连 ${liveRetryCount.value}/2)...`;
+              if (timeoutTimer) clearTimeout(timeoutTimer);
+              setTimeout(() => {
+                emit('refreshLiveStream');
+              }, 1500);
+            } else {
+              errorMessage.value = '直播源连接中断，请点击下方按钮重新获取直链或切换其他频道。';
+              if (timeoutTimer) clearTimeout(timeoutTimer);
+            }
+          } else {
+            errorMessage.value = '当前线路失效或无响应，自动为您切至备用线路...';
+            if (timeoutTimer) clearTimeout(timeoutTimer);
+            setTimeout(() => {
+              emit('autoSwitchLine');
+            }, 1200);
+          }
+        }
+      }
+    });
+  } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    video.src = rawUrl;
+    video.play().catch(() => {});
+  }
+};
+
 const initPlayer = (url: string) => {
   if (!artRef.value || !url) return;
 
-  // 初始化前强力销毁旧实例，彻底解决声音重音问题
+  const targetUrl = sanitizeUrl(url);
+
+  // 强力销毁旧实例，重新建立干净独立的媒体管线，杜绝 MediaSource 复用造成的死锁与无限转圈
   destroyPlayer();
   errorMessage.value = '';
-
-  const targetUrl = sanitizeUrl(url);
+  realHeight.value = 0;
+  currentQualityText.value = props.isLive ? '正在连接直播频道...' : '正在加载高清视频...';
 
   timeoutTimer = setTimeout(() => {
     if (realHeight.value === 0 && !errorMessage.value) {
-      errorMessage.value = '当前线路网络响应超时，正在为你无缝切至备用线路...';
-      setTimeout(() => {
-        emit('autoSwitchLine');
-      }, 1200);
+      if (props.isLive) {
+        if (liveRetryCount.value < 2) {
+          liveRetryCount.value++;
+          errorMessage.value = `直播流网络响应较慢 (正在重连 ${liveRetryCount.value}/2)...`;
+          setTimeout(() => {
+            emit('refreshLiveStream');
+          }, 1500);
+        } else {
+          errorMessage.value = '直播流响应超时，请点击下方「刷新直链」或切换其他频道。';
+        }
+      } else {
+        errorMessage.value = '当前线路网络响应超时，正在为你无缝切至备用线路...';
+        setTimeout(() => {
+          emit('autoSwitchLine');
+        }, 1200);
+      }
     }
-  }, 10000);
+  }, 12000);
 
   try {
     const savedVolume = parseFloat(localStorage.getItem('NEXUS_PLAYER_VOLUME') || '0.8');
@@ -191,6 +433,7 @@ const initPlayer = (url: string) => {
       title: `${props.title} ${props.epName || ''}`,
       autoplay: true,
       volume: savedVolume,
+      isLive: Boolean(props.isLive),
       fullscreen: true,
       fullscreenWeb: Capacitor.getPlatform() !== 'android',
       pip: Capacitor.getPlatform() !== 'android',
@@ -200,7 +443,7 @@ const initPlayer = (url: string) => {
       aspectRatio: true,
       autoOrientation: true,
       theme: '#6366f1',
-      controls: [
+      controls: props.isLive ? [] : [
         {
           position: 'left',
           index: 11,
@@ -238,102 +481,7 @@ const initPlayer = (url: string) => {
       ] : [],
       customType: {
         m3u8: function (video: HTMLVideoElement, videoUrl: string) {
-          // 开启 Pitch 原生防变声，锁死 1.0 音频输出保真
-          video.preservesPitch = true;
-          if ('webkitPreservesPitch' in video) {
-            (video as any).webkitPreservesPitch = true;
-          }
-          if ('mozPreservesPitch' in video) {
-            (video as any).mozPreservesPitch = true;
-          }
-
-          video.addEventListener('loadedmetadata', () => {
-            if (timeoutTimer) clearTimeout(timeoutTimer);
-            errorMessage.value = '';
-            realHeight.value = video.videoHeight;
-            currentQualityText.value = getHonestQualityLabel(video.videoHeight);
-          });
-
-          if (Hls.isSupported()) {
-            if (hlsInstance) {
-              try {
-                hlsInstance.stopLoad();
-                hlsInstance.detachMedia();
-                hlsInstance.destroy();
-              } catch (e) {}
-              hlsInstance = null;
-            }
-
-            // 精细化调校 Hls.js 音质与 Audio Context 参数（解决沙哑、抖动、破音）
-            hlsInstance = new Hls({
-              enableWorker: false, // 禁用分层 Worker 防止 Chrome 音视频 PCM 重采样脱节
-              lowLatencyMode: false,
-              backBufferLength: 30,
-              maxBufferHole: 0.1, // 极限填补 100ms 缓冲区空隙，彻底消除音质沙哑跳帧
-              maxSeekHole: 0.2,
-              highBufferWatchdogPeriod: 1,
-              nudgeMaxRetry: 5,
-              maxAudioFramesDrift: 1, // 控制音频帧漂移不超过 1 帧
-              manifestLoadingTimeOut: 10000,
-              fragLoadingTimeOut: 12000,
-              xhrSetup: function (xhr: XMLHttpRequest, reqUrl: string) {
-                let targetUrl = reqUrl;
-                if (targetUrl.startsWith('https://') && /:\d+/.test(targetUrl) && !targetUrl.includes(':443')) {
-                  targetUrl = targetUrl.replace(/^https:/, 'http:');
-                }
-
-                if (Capacitor.getPlatform() === 'web' && !targetUrl.includes('/api/proxy') && !targetUrl.includes('localhost:') && !targetUrl.includes('127.0.0.1')) {
-                  if (targetUrl.startsWith('http://')) {
-                    targetUrl = `/api/proxy/http/${targetUrl.slice(7)}`;
-                  } else if (targetUrl.startsWith('https://')) {
-                    targetUrl = `/api/proxy/https/${targetUrl.slice(8)}`;
-                  }
-                }
-
-                xhr.open('GET', targetUrl, true);
-              }
-            });
-
-            let finalUrl = videoUrl;
-            if (Capacitor.getPlatform() === 'web' && !finalUrl.includes('/api/proxy') && !finalUrl.includes('localhost:') && !finalUrl.includes('127.0.0.1')) {
-              if (finalUrl.startsWith('http://')) {
-                finalUrl = `/api/proxy/http/${finalUrl.slice(7)}`;
-              } else if (finalUrl.startsWith('https://')) {
-                finalUrl = `/api/proxy/https/${finalUrl.slice(8)}`;
-              }
-            }
-
-            // 独占挂载 HLS 媒体流，绝不让 HTML5 Video 默认 src 双重加载
-            hlsInstance.loadSource(finalUrl);
-            hlsInstance.attachMedia(video);
-
-            hlsInstance.on(Hls.Events.MANIFEST_PARSED, function (_, data) {
-              if (timeoutTimer) clearTimeout(timeoutTimer);
-              errorMessage.value = '';
-
-              if (!data.levels || data.levels.length === 0) return;
-              hlsInstance!.currentLevel = data.levels.length - 1; // 强制默认最高画质，不管网络如何
-            });
-
-            hlsInstance.on(Hls.Events.ERROR, function (_, data) {
-              if (data.fatal) {
-                if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-                  console.warn('HLS 媒体解密/解码异常，尝试尝试恢复:', data.details);
-                  hlsInstance?.recoverMediaError();
-                } else {
-                  // NETWORK_ERROR or OTHER_ERROR
-                  console.warn('HLS 遇到致命网络/解析异常，放弃重试，准备切线:', data.details);
-                  errorMessage.value = '当前线路失效或无响应，自动为您切至备用线路...';
-                  if (timeoutTimer) clearTimeout(timeoutTimer);
-                  setTimeout(() => {
-                    emit('autoSwitchLine');
-                  }, 1200);
-                }
-              }
-            });
-          } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-            video.src = videoUrl;
-          }
+          loadHlsStream(video, videoUrl);
         },
       },
     };
@@ -395,18 +543,43 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
   if (!instance) return;
 
+  const formatTimeStr = (sec: number): string => {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const showSeekTip = (direction: 'forward' | 'backward', delta: number) => {
+    if (!instance) return;
+    seekTipDirection.value = direction;
+    const cur = formatTimeStr(instance.currentTime);
+    const dur = formatTimeStr(instance.duration || 0);
+    seekTip.value = `${direction === 'forward' ? '快进' : '快退'} ${delta}s (${cur} / ${dur})`;
+    if (seekTipTimer) clearTimeout(seekTipTimer);
+    seekTipTimer = setTimeout(() => {
+      seekTip.value = '';
+      seekTipTimer = null;
+    }, 1500);
+  };
+
   switch (e.key) {
     case ' ':
       e.preventDefault();
       instance.toggle();
       break;
     case 'ArrowLeft':
-      e.preventDefault();
-      instance.seek = Math.max(0, instance.currentTime - 5);
+      if (!props.isLive) {
+        e.preventDefault();
+        instance.seek = Math.max(0, instance.currentTime - 15);
+        showSeekTip('backward', 15);
+      }
       break;
     case 'ArrowRight':
-      e.preventDefault();
-      instance.seek = Math.min(instance.duration, instance.currentTime + 5);
+      if (!props.isLive) {
+        e.preventDefault();
+        instance.seek = Math.min(instance.duration, instance.currentTime + 15);
+        showSeekTip('forward', 15);
+      }
       break;
     case 'ArrowUp':
       e.preventDefault();
@@ -434,6 +607,8 @@ const handleKeyDown = (e: KeyboardEvent) => {
 watch([() => props.videoUrl, () => props.currentLineIdx], ([newUrl]) => {
   if (newUrl) {
     initPlayer(newUrl as string);
+  } else {
+    destroyPlayer();
   }
 });
 
@@ -719,5 +894,77 @@ onBeforeUnmount(() => {
 @keyframes slideDown {
   from { transform: translate(-50%, -20px); opacity: 0; }
   to { transform: translate(-50%, 0); opacity: 1; }
+}
+
+.live-dot {
+  background: #ef4444 !important;
+  box-shadow: 0 0 10px #ef4444 !important;
+  animation: pulseLive 1.5s infinite;
+}
+
+@keyframes pulseLive {
+  0% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.3); opacity: 0.6; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.live-tag {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 700;
+  margin-left: 6px;
+}
+
+.refresh-live-btn {
+  background: rgba(99, 102, 241, 0.2);
+  color: #a5b4fc;
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  padding: 4px 12px;
+  border-radius: 14px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-right: 12px;
+  transition: all 0.2s;
+}
+
+.refresh-live-btn:hover {
+  background: rgba(99, 102, 241, 0.5);
+  color: #fff;
+  border-color: #818cf8;
+}
+
+.live-refresh-btn {
+  background: linear-gradient(135deg, #ef4444, #f59e0b) !important;
+}
+
+/* 电视大屏遥控快进/快退浮层 */
+.seek-tip-banner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(15, 23, 42, 0.92);
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  padding: 16px 32px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: #fff;
+  font-size: 20px;
+  font-weight: 700;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.85);
+  z-index: 99;
+  pointer-events: none;
+  backdrop-filter: blur(16px);
+}
+
+.seek-icon {
+  font-size: 26px;
 }
 </style>

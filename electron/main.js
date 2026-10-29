@@ -1,10 +1,19 @@
 const { app, BrowserWindow, shell, ipcMain, session } = require('electron');
 const path = require('path');
+const https = require('https');
+const http = require('http');
+const { URL } = require('url');
 
-// 注入 Chromium 底层高保真音频优化开关，防止重采样抖动与音质沙哑破音
+// 注入 Chromium 底层高保真音频优化开关与 HEVC 硬件解码支持
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-features', 'AudioServiceOutOfProcess');
 app.commandLine.appendSwitch('force-wave-audio');
+// HEVC (H.265) 硬件解码与 GPU 渲染加速关键开关
+app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
+app.commandLine.appendSwitch('enable-accelerated-video-decode');
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-zero-copy');
 // 禁用站点隔离机制和全局 Web 安全限制，彻底解除严格的跨域限制
 app.commandLine.appendSwitch('disable-site-isolation-trials');
 app.commandLine.appendSwitch('disable-web-security');
@@ -92,7 +101,280 @@ ipcMain.handle('window-is-maximized', () => {
   return mainWindow ? mainWindow.isMaximized() : false;
 });
 
+// ==================== hd.rip 直播源代理与鉴权模块 ====================
+let hdripSessionCookie = '';
+
+function hdripRequest(pathUrl) {
+  return new Promise((resolve, reject) => {
+    const fullUrl = pathUrl.startsWith('http') ? pathUrl : `https://hd.rip${pathUrl}`;
+    const u = new URL(fullUrl);
+    const reqHeaders = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+      'Referer': 'https://hd.rip/',
+      'Accept': 'application/json, text/plain, */*'
+    };
+    if (hdripSessionCookie) {
+      reqHeaders['Cookie'] = hdripSessionCookie;
+    }
+
+    const req = https.request({
+      hostname: u.hostname,
+      port: 443,
+      path: u.pathname + u.search,
+      method: 'GET',
+      headers: reqHeaders,
+      timeout: 12000
+    }, (res) => {
+      if (res.headers['set-cookie']) {
+        const cookies = res.headers['set-cookie'];
+        for (const c of cookies) {
+          if (c.includes('hdrip_s=')) {
+            hdripSessionCookie = c.split(';')[0];
+          }
+        }
+      }
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => {
+        const buffer = Buffer.concat(chunks);
+        resolve({
+          statusCode: res.statusCode,
+          data: buffer.toString('utf-8')
+        });
+      });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('hd.rip 请求超时'));
+    });
+    req.end();
+  });
+}
+
+ipcMain.handle('hdrip-init', async () => {
+  try {
+    await hdripRequest('https://hd.rip/');
+    return { success: true, cookie: hdripSessionCookie };
+  } catch (e) {
+    console.error('[hd.rip] 初始化会话失败:', e);
+    return { success: false, error: e.message };
+  }
+});
+
+ipcMain.handle('hdrip-get-channels', async () => {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      if (!hdripSessionCookie) {
+        await hdripRequest('https://hd.rip/');
+      }
+      const res = await hdripRequest('https://hd.rip/api/config.php');
+      const json = JSON.parse(res.data);
+      if (json && Array.isArray(json.channels) && json.channels.length > 0) {
+        return { success: true, channels: json.channels };
+      }
+      hdripSessionCookie = '';
+      await hdripRequest('https://hd.rip/');
+    } catch (e) {
+      console.warn(`[hd.rip] 获取频道列表失败 (尝试 ${attempt}/3):`, e.message);
+      hdripSessionCookie = '';
+      if (attempt === 3) {
+        return { success: false, error: e.message };
+      }
+    }
+  }
+  return { success: false, error: '获取频道列表失败' };
+});
+
+// ==================== 本地极速直播流代理服务 ====================
+// 解决 Windows Chromium 访问外部 CDN 触发 ERR_CONNECTION_RESET 与 403 跨域阻断问题
+let proxyPort = 0;
+let proxyServer = null;
+
+function startLocalStreamProxy() {
+  if (proxyServer) return;
+  proxyServer = http.createServer((req, res) => {
+    // 跨域全放行，允许本地 Chromium 无阻碍请求
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', '*');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      return res.end();
+    }
+
+    try {
+      const parsedReqUrl = new URL(req.url, `http://127.0.0.1:${proxyPort}`);
+      const targetUrl = parsedReqUrl.searchParams.get('url');
+
+      if (!targetUrl) {
+        res.writeHead(400, { 'Content-Type': 'text/plain' });
+        return res.end('Missing url parameter');
+      }
+
+      const u = new URL(targetUrl);
+      const headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+        'Referer': 'https://hd.rip/',
+        'Accept': '*/*'
+      };
+      if (hdripSessionCookie) {
+        headers['Cookie'] = hdripSessionCookie;
+      }
+
+      const client = u.protocol === 'https:' ? https : http;
+      const proxyReq = client.request({
+        hostname: u.hostname,
+        port: u.port || (u.protocol === 'https:' ? 443 : 80),
+        path: u.pathname + u.search,
+        method: req.method,
+        headers,
+        timeout: 15000
+      }, (remoteRes) => {
+        const isM3u8 = targetUrl.includes('.m3u8') || (remoteRes.headers['content-type'] && remoteRes.headers['content-type'].includes('mpegurl'));
+
+        if (isM3u8 && remoteRes.statusCode === 200) {
+          let body = '';
+          remoteRes.setEncoding('utf8');
+          remoteRes.on('data', chunk => body += chunk);
+          remoteRes.on('end', () => {
+            const query = u.search;
+            const baseUrl = targetUrl.slice(0, targetUrl.lastIndexOf('/') + 1);
+
+            const rewritten = body.split('\n').map(line => {
+              const trimmed = line.trim();
+              if (!trimmed || trimmed.startsWith('#')) return line;
+              
+              let fullTsUrl = trimmed;
+              if (!fullTsUrl.startsWith('http://') && !fullTsUrl.startsWith('https://')) {
+                fullTsUrl = baseUrl + trimmed;
+              }
+              if (query && !fullTsUrl.includes('?')) {
+                fullTsUrl += query;
+              }
+
+              return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(fullTsUrl)}`;
+            }).join('\n');
+
+            res.writeHead(200, {
+              'Content-Type': 'application/vnd.apple.mpegurl',
+              'Content-Length': Buffer.byteLength(rewritten),
+              'Access-Control-Allow-Origin': '*'
+            });
+            res.end(rewritten);
+          });
+        } else {
+          // 直接透传音视频分片二进制流
+          const respHeaders = { ...remoteRes.headers, 'access-control-allow-origin': '*' };
+          res.writeHead(remoteRes.statusCode, respHeaders);
+          remoteRes.pipe(res);
+        }
+      });
+
+      proxyReq.on('error', (err) => {
+        console.warn('[StreamProxy] 代理请求异常:', err.message);
+        if (!res.headersSent) {
+          res.writeHead(502, { 'Content-Type': 'text/plain' });
+        }
+        res.end('Proxy error: ' + err.message);
+      });
+
+      proxyReq.on('timeout', () => {
+        proxyReq.destroy();
+        if (!res.headersSent) {
+          res.writeHead(504, { 'Content-Type': 'text/plain' });
+        }
+        res.end('Proxy timeout');
+      });
+
+      req.pipe(proxyReq);
+    } catch (e) {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+      }
+      res.end('Internal error: ' + e.message);
+    }
+  });
+
+  proxyServer.listen(0, '127.0.0.1', () => {
+    proxyPort = proxyServer.address().port;
+    console.log(`[StreamProxy] 本地极速直播流代理已启动: http://127.0.0.1:${proxyPort}`);
+  });
+}
+
+ipcMain.handle('hdrip-proxy-url', (_event, rawUrl) => {
+  if (!rawUrl || !proxyPort) return rawUrl;
+  if (rawUrl.includes('127.0.0.1:')) return rawUrl;
+  return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(rawUrl)}`;
+});
+
+ipcMain.handle('hdrip-get-stream', async (_event, channelId) => {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      if (!hdripSessionCookie) {
+        await hdripRequest('https://hd.rip/');
+      }
+      let res = await hdripRequest(`https://hd.rip/api/play.php?id=${channelId}`);
+      let json = null;
+      try {
+        json = JSON.parse(res.data);
+      } catch (e) {}
+
+      // 如果返回了包含 url 的有效直链数据
+      if (json && json.url) {
+        const proxiedUrl = proxyPort ? `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(json.url)}` : json.url;
+        return {
+          success: true,
+          data: {
+            ...json,
+            rawUrl: json.url,
+            url: proxiedUrl
+          }
+        };
+      }
+
+      // 如果会话无效 (如 {"error":"no_session"}) 或被 403 阻断，清空 session 握手重试
+      console.warn(`[hd.rip] 频道 ${channelId} 直链未就绪 (尝试 ${attempt}/3):`, res.statusCode, res.data);
+      hdripSessionCookie = '';
+      await hdripRequest('https://hd.rip/');
+      await new Promise(r => setTimeout(r, 200 * attempt));
+    } catch (e) {
+      console.warn(`[hd.rip] 频道 ${channelId} 请求异常 (尝试 ${attempt}/3):`, e.message);
+      hdripSessionCookie = '';
+      if (attempt === 3) {
+        return { success: false, error: e.message };
+      }
+      await new Promise(r => setTimeout(r, 300 * attempt));
+    }
+  }
+  return { success: false, error: '获取频道直链超时，请重试' };
+});
+
 app.whenReady().then(() => {
+  // 启动本地直播流加速代理服务
+  startLocalStreamProxy();
+  // 自动保留与补齐 hd.rip 切片防盗链签名参数，杜绝 TS 分片 404
+  let lastHdripStreamQuery = '';
+  session.defaultSession.webRequest.onBeforeRequest(
+    { urls: ['*://hd.rip/*'] },
+    (details, callback) => {
+      try {
+        if (details.url.includes('/stream/') && details.url.includes('.m3u8') && details.url.includes('?')) {
+          lastHdripStreamQuery = details.url.slice(details.url.indexOf('?'));
+        } else if (
+          details.url.includes('/stream/') &&
+          (details.url.endsWith('.ts') || details.url.includes('.ts?') || details.url.endsWith('.m4s')) &&
+          !details.url.includes('?') &&
+          lastHdripStreamQuery
+        ) {
+          return callback({ redirectURL: details.url + lastHdripStreamQuery });
+        }
+      } catch (e) {}
+      callback({});
+    }
+  );
+
   // 拦截全局 HTTP/HTTPS 请求，伪造/修改 Header 绕过视频 CDN 防盗链
   session.defaultSession.webRequest.onBeforeSendHeaders(
     { urls: ['*://*/*'] },
@@ -109,6 +391,14 @@ app.whenReady().then(() => {
       }
       if (requestHeaders['referer'] && requestHeaders['referer'].includes('localhost')) {
         delete requestHeaders['referer'];
+      }
+
+      // 如果是 hd.rip 站内直链，强制补充 Referer 与防盗链安全头
+      if (details.url.includes('hd.rip')) {
+        requestHeaders['Referer'] = 'https://hd.rip/';
+        if (hdripSessionCookie) {
+          requestHeaders['Cookie'] = hdripSessionCookie;
+        }
       }
 
       // 伪装浏览器 User-Agent，防止部分 CDN 屏蔽包含 Electron 标志的请求
