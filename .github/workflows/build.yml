@@ -99,12 +99,17 @@ jobs:
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
           ./gradlew assembleDebug assembleRelease
+      - name: Collect APKs
+        run: |
+          VERSION=$(node -p 'require("./package.json").version')
+          mkdir -p apks
+          cp "android/app/build/outputs/apk/release/NexusPlayer-${VERSION}.apk" "apks/NexusPlayer-${VERSION}.apk"
+          cp "android/app/build/outputs/apk/debug/NexusPlayer-${VERSION}-debug.apk" "apks/NexusPlayer-${VERSION}-debug.apk"
+          ls -lh apks
       - uses: actions/upload-artifact@v4
         with:
           name: android
-          path: |
-            android/app/build/outputs/apk/debug/*.apk
-            android/app/build/outputs/apk/release/*.apk
+          path: apks/*.apk
           if-no-files-found: error
 
   release:
@@ -127,10 +132,14 @@ jobs:
       - name: Normalize artifact names
         run: |
           cd artifacts
+          # 先把子目录里的产物拍平到根目录，避免嵌套路径导致资产上传遗漏
+          find . -mindepth 2 -type f -exec mv -f {} . \;
+          VERSION="${{ steps.pkg.outputs.VERSION }}"
           for f in *.apk; do
             [ -e "$f" ] || continue
             case "$f" in
-              *release*) mv -f "$f" "NexusPlayer-${{ steps.pkg.outputs.VERSION }}.apk" ;;
+              *debug*) mv -f "$f" "NexusPlayer-${VERSION}-debug.apk" ;;
+              *) mv -f "$f" "NexusPlayer-${VERSION}.apk" ;;
             esac
           done
           ls -lh
@@ -152,9 +161,37 @@ jobs:
             |------|------|------|
             | `.exe` | Windows | 单文件绿色版，双击即用 |
             | `.dmg` | macOS | Mac 安装包，首次打开如遇拦截请右键选择"打开" |
-            | `.apk` | Android | 手机/平板安装包 |
+            | `.apk` | Android 正式版 | 手机/平板安装包（R8 压缩优化） |
+            | `*-debug.apk` | Android 调试版 | 便于排错的调试构建 |
 
-            > 本版本已通过 TypeScript 类型检查与单元测试。
+            ## 🚀 v1.0.3 更新内容
+
+            ### 🎨 全新界面主题
+            - 对齐腾讯视频风格配色：`#141414` 深灰底 + `#C8933C` 金色主色 + 纯白文字
+            - 去除紫色/粉紫渐变与霓虹光效，按钮统一金底深字，视觉更克制耐看
+
+            ### ⚡ 性能优化
+            - 首屏秒开：最近更新列表本地缓存优先渲染，后台静默刷新
+            - 播放器内核（ArtPlayer + HLS.js）按需加载，首屏体积大幅减小
+            - 多视频源并发竞速，多线路补全带缓存与并发去重
+            - 封面懒加载 + 加载失败占位图，长列表启用渲染跳过优化
+            - 观看历史 5 秒节流落盘，退出/切后台自动保存进度
+
+            ### 🐛 问题修复
+            - 修复直播直链缓存随机端口代理地址导致重启后播放失效
+            - 修复搜索竞态：慢请求不再覆盖新的搜索结果
+            - 修复瀑布流分页页码跳变导致的重复/漏页
+            - 修复输入法回车空关键词误触搜索回跳首页
+
+            ### 🔒 安全加固
+            - Electron 启用渲染进程沙箱，移除全局关闭 WebSecurity
+            - 本地直播流代理增加一次性令牌与 SSRF 内网防护
+            - 自签名证书仅对视频流域名放行
+
+            ### 🛠 工程与构建
+            - CI 新增 TypeScript 类型检查 + 单元测试门禁
+            - Android Release 启用 R8 代码压缩与资源裁剪（5.6MB → 2MB）
+            - 修复 CI 发布产物缺失安卓包的问题
           draft: false
           prerelease: false
           files: artifacts/*

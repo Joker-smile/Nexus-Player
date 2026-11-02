@@ -7,8 +7,8 @@ android {
         applicationId "com.nexus.player"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.0.2"
+        versionCode 3
+        versionName "1.0.3"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
@@ -31,7 +31,12 @@ android {
     }
     applicationVariants.all { variant ->
         variant.outputs.all { output ->
-            outputFileName = "NexusPlayer-${variant.versionName}.apk"
+            // release 直接使用最终发布名；debug 加后缀避免与 release 同名（CI 合并产物时会互相覆盖）
+            if (variant.buildType.name == "release") {
+                outputFileName = "NexusPlayer-${variant.versionName}.apk"
+            } else {
+                outputFileName = "NexusPlayer-${variant.versionName}-${variant.buildType.name}.apk"
+            }
         }
     }
 }
