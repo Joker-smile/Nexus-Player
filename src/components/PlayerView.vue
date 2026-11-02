@@ -103,8 +103,8 @@ let seekTipTimer: any = null;
 const showDlnaModal = ref(false);
 const liveRetryCount = ref(0);
 
-const isElectronEnv = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
-const isDevEnv = Boolean((import.meta as any).env?.DEV);
+const isElectronEnv = typeof window !== 'undefined' && Boolean(window.electronAPI);
+const isDevEnv = Boolean(import.meta.env.DEV);
 
 const handleManualRetry = () => {
   liveRetryCount.value = 0;
@@ -243,15 +243,18 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
     }
 
     const isLive = Boolean(props.isLive);
+    // 移动端主线程解复用更稳定，桌面端启用 Worker 降低主线程压力
+    const isMobileDevice = Capacitor.isNativePlatform() ||
+      (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
 
     // 精细化调校 Hls.js：主线程解复用、稳定缓冲防 404
     hlsInstance = new Hls({
-      enableWorker: false, // 禁用 Worker 避免移动端/Chromium 跨线程通信引起音画不同步及缓冲空洞
+      enableWorker: !isMobileDevice,
       lowLatencyMode: false, // IPTV 为标准切片流，关闭低延迟以获得最平滑缓冲
       backBufferLength: isLive ? 60 : 30,
       maxBufferLength: isLive ? 40 : 30,
       maxMaxBufferLength: isLive ? 60 : 60,
-      maxBufferSize: 60 * 1000 * 1000,
+      maxBufferSize: (isMobileDevice ? 30 : 60) * 1000 * 1000,
       liveSyncDurationCount: isLive ? 2 : 3, // 缓冲 2 个分片快速起播，杜绝 40s 长时间等待转圈
       liveMaxLatencyDurationCount: isLive ? 6 : 8,
       startFragPrefetch: true,
@@ -442,7 +445,7 @@ const initPlayer = (url: string) => {
       playbackRate: true,
       aspectRatio: true,
       autoOrientation: true,
-      theme: '#6366f1',
+      theme: '#c8933c',
       controls: props.isLive ? [] : [
         {
           position: 'left',
@@ -641,7 +644,7 @@ onBeforeUnmount(() => {
 
 .player-header {
   height: 48px;
-  background: rgba(15, 23, 42, 0.95);
+  background: rgba(20, 20, 20, 0.95);
   padding: 0 16px;
   display: flex;
   align-items: center;
@@ -682,9 +685,9 @@ onBeforeUnmount(() => {
 }
 
 .back-btn {
-  background: rgba(99, 102, 241, 0.2);
-  color: #a5b4fc;
-  border: 1px solid rgba(99, 102, 241, 0.4);
+  background: rgba(200, 147, 60, 0.2);
+  color: #e0bc7a;
+  border: 1px solid rgba(200, 147, 60, 0.4);
   padding: 4px 12px;
   border-radius: 6px;
   font-size: 13px;
@@ -695,7 +698,7 @@ onBeforeUnmount(() => {
 
 .back-btn:hover {
   background: var(--accent-primary);
-  color: #fff;
+  color: #141414;
 }
 
 .playing-info {
@@ -732,9 +735,9 @@ onBeforeUnmount(() => {
 
 .source-badge {
   font-size: 11px;
-  background: rgba(99, 102, 241, 0.25);
-  color: #c7d2fe;
-  border: 1px solid rgba(99, 102, 241, 0.4);
+  background: rgba(200, 147, 60, 0.25);
+  color: #f0dfc2;
+  border: 1px solid rgba(200, 147, 60, 0.4);
   padding: 2px 8px;
   border-radius: 4px;
   font-weight: 600;
@@ -754,9 +757,9 @@ onBeforeUnmount(() => {
 }
 
 .badge-hd {
-  background: rgba(59, 130, 246, 0.2);
-  color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.4);
+  background: rgba(200, 147, 60, 0.2);
+  color: #d6a54c;
+  border: 1px solid rgba(200, 147, 60, 0.4);
 }
 
 .badge-sd {
@@ -815,8 +818,8 @@ onBeforeUnmount(() => {
 }
 
 .cast-layer-btn:hover {
-  background: rgba(99, 102, 241, 0.7);
-  border-color: rgba(99, 102, 241, 1);
+  background: rgba(200, 147, 60, 0.7);
+  border-color: rgba(200, 147, 60, 1);
 }
 
 .cast-layer-btn .cast-icon {
@@ -859,14 +862,14 @@ onBeforeUnmount(() => {
 
 .error-msg {
   font-size: 14px;
-  color: #e2e8f0;
+  color: #e6e9f0;
   margin-bottom: 16px;
   line-height: 1.5;
 }
 
 .retry-btn {
   background: var(--accent-gradient);
-  color: #fff;
+  color: #141414;
   padding: 8px 18px;
   border-radius: 20px;
   font-size: 13px;
@@ -880,13 +883,13 @@ onBeforeUnmount(() => {
   left: 50%;
   transform: translateX(-50%);
   z-index: 60;
-  background: rgba(99, 102, 241, 0.9);
-  color: #fff;
+  background: rgba(200, 147, 60, 0.95);
+  color: #141414;
   padding: 8px 20px;
   border-radius: 20px;
   font-size: 13px;
   font-weight: 600;
-  box-shadow: 0 4px 20px rgba(99, 102, 241, 0.5);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
   backdrop-filter: blur(8px);
   animation: slideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -920,9 +923,9 @@ onBeforeUnmount(() => {
 }
 
 .refresh-live-btn {
-  background: rgba(99, 102, 241, 0.2);
-  color: #a5b4fc;
-  border: 1px solid rgba(99, 102, 241, 0.4);
+  background: rgba(200, 147, 60, 0.2);
+  color: #e0bc7a;
+  border: 1px solid rgba(200, 147, 60, 0.4);
   padding: 4px 12px;
   border-radius: 14px;
   font-size: 12px;
@@ -933,9 +936,9 @@ onBeforeUnmount(() => {
 }
 
 .refresh-live-btn:hover {
-  background: rgba(99, 102, 241, 0.5);
+  background: rgba(200, 147, 60, 0.5);
   color: #fff;
-  border-color: #818cf8;
+  border-color: #d6a54c;
 }
 
 .live-refresh-btn {
@@ -948,7 +951,7 @@ onBeforeUnmount(() => {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  background: rgba(15, 23, 42, 0.92);
+  background: rgba(20, 20, 20, 0.92);
   border: 1.5px solid rgba(255, 255, 255, 0.2);
   padding: 16px 32px;
   border-radius: 18px;

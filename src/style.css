@@ -1,18 +1,21 @@
 :root {
-  --bg-primary: #0b0f19;
-  --bg-secondary: #131b2e;
-  --bg-card: rgba(23, 32, 54, 0.7);
-  --bg-card-hover: rgba(30, 42, 70, 0.85);
-  --accent-primary: #6366f1;
-  --accent-gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #ec4899 100%);
-  --text-main: #f8fafc;
-  --text-muted: #94a3b8;
+  --bg-primary: #141414;
+  --bg-secondary: #1a1b1d;
+  --bg-card: rgba(28, 28, 30, 0.82);
+  --bg-card-hover: rgba(40, 40, 42, 0.9);
+  --accent-primary: #c8933c;
+  --accent-deep: #8a4726;
+  --accent-soft: rgba(200, 147, 60, 0.14);
+  --accent-gradient: linear-gradient(135deg, #d6a54c 0%, #c8933c 100%);
+  --text-main: #ffffff;
+  --text-muted: #9aa0a8;
   --border-color: rgba(255, 255, 255, 0.08);
   --radius-sm: 8px;
   --radius-md: 14px;
   --radius-lg: 20px;
   --shadow-main: 0 10px 30px -5px rgba(0, 0, 0, 0.5);
-  --font-family: 'Outfit', 'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  color-scheme: dark;
 }
 
 * {
@@ -63,8 +66,8 @@ button {
 /* Glassmorphism 卡片基础样式 */
 .glass-panel {
   background: var(--bg-card);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
 }

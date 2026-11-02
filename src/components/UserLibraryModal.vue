@@ -50,7 +50,7 @@
               class="library-card glass-panel"
             >
               <div class="card-cover-box" @click="handleSelectVideo(item.video)">
-                <img :src="item.video.cover" :alt="item.video.title" loading="lazy" />
+                <img :src="item.video.cover" :alt="item.video.title" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
                 <div class="hover-play-icon">▶</div>
                 <span class="ep-badge">{{ item.video.remarks || '已关注' }}</span>
               </div>
@@ -90,7 +90,7 @@
               class="history-item glass-panel"
             >
               <div class="history-cover" @click="handleContinueHistory(item)">
-                <img :src="item.cover" :alt="item.videoTitle" loading="lazy" />
+                <img :src="item.cover" :alt="item.videoTitle" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
                 <div class="hover-play-icon">▶</div>
               </div>
 
@@ -142,6 +142,7 @@
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { UserLibraryService, FavoriteItem, WatchHistoryItem } from '../services/userLibraryService';
 import { VideoDetail } from '../types/video';
+import { onImageError } from '../utils/image';
 
 const props = defineProps<{
   visible: boolean;
@@ -248,7 +249,7 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
   max-height: 85vh;
   display: flex;
   flex-direction: column;
-  background: rgba(19, 27, 46, 0.95);
+  background: rgba(26, 27, 29, 0.95);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   overflow: hidden;
@@ -261,7 +262,7 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
   display: flex;
   align-items: center;
   border-bottom: 1px solid var(--border-color);
-  background: rgba(11, 15, 25, 0.6);
+  background: rgba(20, 20, 20, 0.6);
   flex-shrink: 0;
   gap: 20px;
 }
@@ -296,7 +297,7 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
 
 .tab-btn.active {
   background: var(--accent-gradient);
-  color: #ffffff;
+  color: #141414;
   border-color: transparent;
 }
 
@@ -431,7 +432,7 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
   right: 4px;
   font-size: 9px;
   background: rgba(0, 0, 0, 0.8);
-  color: #a5b4fc;
+  color: #e0bc7a;
   padding: 1px 4px;
   border-radius: 3px;
 }
@@ -471,7 +472,7 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
 .continue-btn {
   flex: 1;
   background: var(--accent-gradient);
-  color: #fff;
+  color: #141414;
   font-size: 11px;
   font-weight: 600;
   padding: 6px 8px;
@@ -572,9 +573,9 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
 
 .ep-name-badge {
   font-size: 12px;
-  color: #a5b4fc;
+  color: #e0bc7a;
   font-weight: 600;
-  background: rgba(99, 102, 241, 0.15);
+  background: rgba(200, 147, 60, 0.15);
   padding: 2px 8px;
   border-radius: 4px;
 }
@@ -618,7 +619,7 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
 
 .resume-btn {
   background: var(--accent-gradient);
-  color: #fff;
+  color: #141414;
   font-size: 11px;
   font-weight: 600;
   padding: 4px 12px;

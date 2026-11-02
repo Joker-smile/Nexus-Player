@@ -137,7 +137,7 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid var(--border-color);
-  background: rgba(11, 15, 25, 0.6);
+  background: rgba(20, 20, 20, 0.6);
 }
 
 .modal-title {
@@ -254,7 +254,7 @@ defineExpose({
 
 .cast-btn {
   background: var(--accent-gradient);
-  color: white;
+  color: #141414;
   padding: 8px 16px;
   border-radius: 20px;
   font-weight: 600;

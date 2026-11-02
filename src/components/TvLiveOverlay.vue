@@ -31,7 +31,7 @@
         <div class="tv-osd-num">{{ String(displayIndex + 1).padStart(3, '0') }}</div>
         <div class="tv-osd-info">
           <div class="tv-osd-name-row">
-            <img v-if="displayChannel.logo" :src="displayChannel.logo" class="tv-osd-logo" />
+            <img v-if="displayChannel.logo" :src="displayChannel.logo" class="tv-osd-logo" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
             <h2 class="tv-osd-name">{{ displayChannel.name }}</h2>
             <span class="tv-osd-live-tag">LIVE</span>
           </div>
@@ -96,7 +96,7 @@
             >
               <span class="tv-item-num">{{ String(idx + 1).padStart(3, '0') }}</span>
               <div class="tv-item-logo-box">
-                <img v-if="ch.logo" :src="ch.logo" class="tv-item-logo" loading="lazy" />
+                <img v-if="ch.logo" :src="ch.logo" class="tv-item-logo" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
                 <span v-else class="tv-item-fallback">📺</span>
               </div>
               <div class="tv-item-text">
@@ -158,6 +158,7 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import type { LiveChannel, LiveCategory } from '../types/live';
 import { TvRemoteService, type TvKeyEvent } from '../services/tvRemoteService';
+import { onImageError } from '../utils/image';
 
 const props = defineProps<{
   channels: LiveChannel[];
@@ -474,7 +475,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   padding: 8px 18px;
-  background: rgba(15, 23, 42, 0.88);
+  background: rgba(20, 20, 20, 0.88);
   border: 1.5px solid rgba(255, 255, 255, 0.18);
   border-radius: 30px;
   backdrop-filter: blur(20px);
@@ -491,7 +492,7 @@ onBeforeUnmount(() => {
   border-radius: 20px;
   font-size: 13px;
   font-weight: 600;
-  color: #e2e8f0;
+  color: #e6e9f0;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.12);
   cursor: pointer;
@@ -500,8 +501,8 @@ onBeforeUnmount(() => {
 }
 
 .quick-btn:hover {
-  background: rgba(99, 102, 241, 0.35);
-  border-color: rgba(99, 102, 241, 0.6);
+  background: rgba(200, 147, 60, 0.35);
+  border-color: rgba(200, 147, 60, 0.6);
   color: #fff;
   transform: translateY(-1px);
 }
@@ -522,7 +523,7 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 32px;
   right: 36px;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(20, 20, 20, 0.9);
   backdrop-filter: blur(24px);
   border: 1.5px solid rgba(255, 255, 255, 0.18);
   border-radius: 18px;
@@ -539,9 +540,9 @@ onBeforeUnmount(() => {
 .tv-osd-num {
   font-size: 40px;
   font-weight: 900;
-  color: #818cf8;
+  color: #d6a54c;
   letter-spacing: 2px;
-  text-shadow: 0 0 12px rgba(129, 140, 248, 0.6);
+  text-shadow: 0 0 12px rgba(214, 165, 76, 0.6);
   border-right: 1.5px solid rgba(255, 255, 255, 0.15);
   padding-right: 20px;
   line-height: 1;
@@ -569,7 +570,7 @@ onBeforeUnmount(() => {
 .tv-osd-name {
   font-size: 24px;
   font-weight: 700;
-  color: #f8fafc;
+  color: #ffffff;
   margin: 0;
 }
 
@@ -588,11 +589,11 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   font-size: 13px;
-  color: #94a3b8;
+  color: #9aa0a8;
 }
 
 .tv-osd-cat {
-  color: #cbd5e1;
+  color: #c3c8d0;
   font-weight: 600;
 }
 
@@ -601,12 +602,12 @@ onBeforeUnmount(() => {
   padding: 1px 6px;
   border-radius: 4px;
   font-size: 11px;
-  color: #38bdf8;
+  color: #c8933c;
 }
 
 .tv-osd-tip {
   font-size: 11px;
-  color: #64748b;
+  color: #6e747c;
   margin-left: auto;
 }
 
@@ -616,9 +617,9 @@ onBeforeUnmount(() => {
   top: 36px;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(15, 23, 42, 0.95);
-  border: 2px solid #6366f1;
-  box-shadow: 0 0 30px rgba(99, 102, 241, 0.5);
+  background: rgba(20, 20, 20, 0.95);
+  border: 2px solid #c8933c;
+  box-shadow: 0 0 30px rgba(200, 147, 60, 0.5);
   border-radius: 16px;
   padding: 16px 36px;
   display: flex;
@@ -630,14 +631,14 @@ onBeforeUnmount(() => {
 }
 
 .tv-num-val {
-  color: #38bdf8;
+  color: #c8933c;
   letter-spacing: 4px;
   font-size: 36px;
 }
 
 .tv-num-cursor {
   animation: blink 0.8s infinite;
-  color: #818cf8;
+  color: #d6a54c;
 }
 
 /* 3. 半透明频道选择抽屉 (全屏左侧) */
@@ -652,7 +653,7 @@ onBeforeUnmount(() => {
 .tv-channel-drawer {
   width: 440px;
   height: 100vh;
-  background: rgba(15, 23, 42, 0.92);
+  background: rgba(20, 20, 20, 0.92);
   backdrop-filter: blur(28px);
   border-right: 1.5px solid rgba(255, 255, 255, 0.14);
   box-shadow: 20px 0 50px rgba(0, 0, 0, 0.8);
@@ -681,7 +682,7 @@ onBeforeUnmount(() => {
 .tv-drawer-title {
   font-size: 22px;
   font-weight: 800;
-  color: #f8fafc;
+  color: #ffffff;
 }
 
 .tv-drawer-count {
@@ -712,21 +713,21 @@ onBeforeUnmount(() => {
   font-weight: 600;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #94a3b8;
+  color: #9aa0a8;
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.2s ease;
 }
 
 .tv-cat-btn.active {
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
-  color: #fff;
-  border-color: rgba(139, 92, 246, 0.8);
+  background: #c8933c;
+  color: #141414;
+  border-color: rgba(200, 147, 60, 0.8);
 }
 
 .tv-cat-btn.is-focused {
-  outline: 3px solid #38bdf8 !important;
-  box-shadow: 0 0 16px #38bdf8 !important;
+  outline: 3px solid #c8933c !important;
+  box-shadow: 0 0 16px #c8933c !important;
   transform: scale(1.06);
   color: #fff;
 }
@@ -753,27 +754,27 @@ onBeforeUnmount(() => {
 }
 
 .tv-drawer-item.is-playing {
-  background: rgba(99, 102, 241, 0.2);
-  border-color: rgba(99, 102, 241, 0.5);
+  background: rgba(200, 147, 60, 0.2);
+  border-color: rgba(200, 147, 60, 0.5);
 }
 
 .tv-drawer-item.is-focused {
-  outline: 3.5px solid #38bdf8 !important;
-  box-shadow: 0 0 24px rgba(56, 189, 248, 0.7) !important;
-  background: rgba(56, 189, 248, 0.2) !important;
+  outline: 3.5px solid #c8933c !important;
+  box-shadow: 0 0 24px rgba(200, 147, 60, 0.7) !important;
+  background: rgba(200, 147, 60, 0.2) !important;
   transform: scale(1.03);
 }
 
 .tv-item-num {
   font-size: 15px;
   font-weight: 700;
-  color: #64748b;
+  color: #6e747c;
   min-width: 28px;
 }
 
 .tv-drawer-item.is-focused .tv-item-num,
 .tv-drawer-item.is-playing .tv-item-num {
-  color: #818cf8;
+  color: #d6a54c;
 }
 
 .tv-item-logo-box {
@@ -810,7 +811,7 @@ onBeforeUnmount(() => {
 .tv-item-name {
   font-size: 16px;
   font-weight: 700;
-  color: #f1f5f9;
+  color: #eef0f4;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -821,11 +822,11 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #64748b;
+  color: #6e747c;
 }
 
 .tv-meta-cat {
-  color: #94a3b8;
+  color: #9aa0a8;
 }
 
 .tv-meta-intro {
@@ -839,7 +840,7 @@ onBeforeUnmount(() => {
   padding: 2px 6px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.08);
-  color: #cbd5e1;
+  color: #c3c8d0;
   font-weight: 600;
 }
 
@@ -852,9 +853,9 @@ onBeforeUnmount(() => {
   padding: 12px 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   font-size: 12px;
-  color: #64748b;
+  color: #6e747c;
   text-align: center;
-  background: rgba(10, 15, 30, 0.7);
+  background: rgba(20, 20, 20, 0.7);
 }
 
 /* 4. TV 大屏全局主菜单 */
@@ -872,7 +873,7 @@ onBeforeUnmount(() => {
 
 .tv-main-menu-card {
   width: 480px;
-  background: rgba(15, 23, 42, 0.95);
+  background: rgba(20, 20, 20, 0.95);
   border: 1.5px solid rgba(255, 255, 255, 0.16);
   border-radius: 24px;
   box-shadow: 0 25px 60px rgba(0, 0, 0, 0.85);
@@ -898,13 +899,13 @@ onBeforeUnmount(() => {
   font-size: 24px;
   font-weight: 800;
   margin: 0;
-  color: #f8fafc;
+  color: #ffffff;
 }
 
 .tv-edition-tag {
   font-size: 12px;
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.15);
+  color: #c8933c;
+  background: rgba(200, 147, 60, 0.15);
   padding: 2px 8px;
   border-radius: 6px;
   font-weight: 600;
@@ -924,7 +925,7 @@ onBeforeUnmount(() => {
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.05);
   border: 2px solid transparent;
-  color: #e2e8f0;
+  color: #e6e9f0;
   font-size: 18px;
   font-weight: 700;
   cursor: pointer;
@@ -932,9 +933,9 @@ onBeforeUnmount(() => {
 }
 
 .tv-menu-btn.is-focused {
-  outline: 3.5px solid #38bdf8 !important;
-  box-shadow: 0 0 24px rgba(56, 189, 248, 0.7) !important;
-  background: rgba(56, 189, 248, 0.25) !important;
+  outline: 3.5px solid #c8933c !important;
+  box-shadow: 0 0 24px rgba(200, 147, 60, 0.7) !important;
+  background: rgba(200, 147, 60, 0.25) !important;
   color: #fff;
   transform: scale(1.04);
 }
@@ -946,7 +947,7 @@ onBeforeUnmount(() => {
 .tv-menu-badge {
   margin-left: auto;
   font-size: 11px;
-  background: #6366f1;
+  background: #c8933c;
   color: #fff;
   padding: 2px 8px;
   border-radius: 10px;
@@ -956,7 +957,7 @@ onBeforeUnmount(() => {
 .tv-menu-footer {
   text-align: center;
   font-size: 13px;
-  color: #64748b;
+  color: #6e747c;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   padding-top: 14px;
 }

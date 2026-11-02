@@ -7,7 +7,6 @@ export interface VideoSource {
 }
 
 const STORAGE_KEY = 'NEXUS_PLAYER_VIDEO_SOURCES';
-Boolean((import.meta as any).env?.DEV);
 const DEFAULT_SOURCES: VideoSource[] = [
   {
     id: 'lz',

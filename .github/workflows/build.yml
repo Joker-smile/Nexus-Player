@@ -5,70 +5,107 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build-windows:
-    runs-on: windows-latest
+  verify:
+    name: Typecheck & Unit Tests
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: pnpm/action-setup@v3
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Unit tests
+        run: pnpm test:run
+      - name: Production build
+        run: pnpm build
+
+  build-windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
         with:
           version: 9
-      - run: pnpm install
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - name: Build Windows Portable
-        run: npx vite build && npx electron-builder --win portable --publish never
+        run: pnpm build && npx electron-builder --win portable --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: release/*.exe
+          if-no-files-found: error
 
   build-macos:
+    needs: verify
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: pnpm/action-setup@v3
-        with:
-          version: 9
-      - run: pnpm install
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - name: Build macOS DMG
-        run: npx vite build && npx electron-builder --mac dmg --publish never
+        run: pnpm build && npx electron-builder --mac dmg --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@v4
         with:
           name: macos
           path: release/*.dmg
+          if-no-files-found: error
 
   build-android:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: pnpm/action-setup@v3
-        with:
-          version: 9
+          cache: pnpm
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
       - name: Build Android APK
         run: |
-          npx vite build
+          pnpm build
           npx cap sync android
           cd android
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: android
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
 
   release:
     needs: [build-windows, build-macos, build-android]
@@ -87,8 +124,16 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      - name: List artifacts
-        run: ls -lh artifacts/
+      - name: Normalize artifact names
+        run: |
+          cd artifacts
+          for f in *.apk; do
+            [ -e "$f" ] || continue
+            case "$f" in
+              *release*) mv -f "$f" "NexusPlayer-${{ steps.pkg.outputs.VERSION }}.apk" ;;
+            esac
+          done
+          ls -lh
 
       - name: Delete existing release
         run: gh release delete "v${{ steps.pkg.outputs.VERSION }}" --yes --cleanup-tag 2>/dev/null || true
@@ -108,6 +153,8 @@ jobs:
             | `.exe` | Windows | 单文件绿色版，双击即用 |
             | `.dmg` | macOS | Mac 安装包，首次打开如遇拦截请右键选择"打开" |
             | `.apk` | Android | 手机/平板安装包 |
+
+            > 本版本已通过 TypeScript 类型检查与单元测试。
           draft: false
           prerelease: false
           files: artifacts/*

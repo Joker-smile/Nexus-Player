@@ -1,5 +1,6 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
-import { LiveChannel, LiveCategory } from '../types/live';
+import { LiveChannel } from '../types/live';
+import { detectCategory } from '../utils/live';
 
 const CHANNELS_CACHE_KEY = 'NEXUS_HDRIP_CHANNELS';
 const STREAM_CACHE_KEY = 'NEXUS_HDRIP_STREAMS';
@@ -15,6 +16,7 @@ interface StreamCacheItem {
 export class LiveTvService {
   private static cachedChannels: LiveChannel[] = [];
   private static streamCache: Record<number, StreamCacheItem> = {};
+  private static streamInflight = new Map<number, Promise<string>>();
   private static androidCookie: string = '';
   private static isInitialized = false;
 
@@ -49,8 +51,8 @@ export class LiveTvService {
    * 建立 session 握手，获取 hdrip_s 凭证
    */
   private static async handshake(): Promise<void> {
-    if (typeof window !== 'undefined' && (window as any).electronAPI?.initLiveTv) {
-      await (window as any).electronAPI.initLiveTv();
+    if (typeof window !== 'undefined' && window.electronAPI?.initLiveTv) {
+      await window.electronAPI.initLiveTv();
       return;
     }
 
@@ -86,7 +88,7 @@ export class LiveTvService {
 
     // Web 端
     try {
-      const isDev = Boolean((import.meta as any).env?.DEV);
+      const isDev = Boolean(import.meta.env.DEV);
       const url = isDev ? '/api/proxy?url=' + encodeURIComponent('https://hd.rip/') : 'https://hd.rip/';
       await fetch(url, { credentials: 'include' });
     } catch (e) {}
@@ -110,7 +112,7 @@ export class LiveTvService {
             if (Date.now() - (parsed.savedAt || 0) < CHANNELS_CACHE_TTL) {
               this.cachedChannels = parsed.channels.map((c: any) => ({
                 ...c,
-                category: this.detectCategory(c.name || '', c.intro || '')
+                category: detectCategory(c.name || '', c.intro || '')
               }));
               return this.cachedChannels;
             }
@@ -122,8 +124,8 @@ export class LiveTvService {
     // 从网络拉取最新
     let rawChannels: any[] = [];
     try {
-      if (typeof window !== 'undefined' && (window as any).electronAPI?.getLiveChannels) {
-        const res = await (window as any).electronAPI.getLiveChannels();
+      if (typeof window !== 'undefined' && window.electronAPI?.getLiveChannels) {
+        const res = await window.electronAPI.getLiveChannels();
         if (res && res.success && Array.isArray(res.channels)) {
           rawChannels = res.channels;
         }
@@ -169,7 +171,7 @@ export class LiveTvService {
         }
       } else {
         // Web 浏览器环境
-        const isDev = Boolean((import.meta as any).env?.DEV);
+        const isDev = Boolean(import.meta.env.DEV);
         const url = isDev ? '/api/proxy?url=' + encodeURIComponent('https://hd.rip/api/config.php') : 'https://hd.rip/api/config.php';
         const res = await fetch(url, {
           headers: { 'Accept': 'application/json' },
@@ -210,7 +212,7 @@ export class LiveTvService {
         ok: item.ok ?? 1,
         logo: item.logo ? (item.logo.startsWith('http') ? item.logo : `https://hd.rip${item.logo}`) : '',
         intro: item.intro || '',
-        category: this.detectCategory(item.name || '', item.intro || '')
+        category: detectCategory(item.name || '', item.intro || '')
       };
       return channel;
     });
@@ -228,30 +230,64 @@ export class LiveTvService {
   }
 
   /**
-   * 获取指定频道的同款直链
-   * 自动判断过期时间 & 支持强制刷新
-   * @param channelId 频道 ID
-   * @param forceRefresh 是否强制换取新直链
+   * 获取指定频道的直链
+   * 自动判断过期时间 & 支持强制刷新，并对并发请求去重
    */
   static async getStreamUrl(channelId: number, forceRefresh: boolean = false): Promise<string> {
+    const existing = this.streamInflight.get(channelId);
+    if (existing && !forceRefresh) return existing;
+
+    let task: Promise<string>;
+    task = this.resolveStreamUrl(channelId, forceRefresh).finally(() => {
+      if (this.streamInflight.get(channelId) === task) {
+        this.streamInflight.delete(channelId);
+      }
+    });
+    this.streamInflight.set(channelId, task);
+    return task;
+  }
+
+  /**
+   * 把真实直链转换为 Electron 本地代理地址（仅桌面端）。
+   * 缓存中永远保存真实直链，代理端口每次启动都会变化。
+   */
+  private static async proxyIfNeeded(rawUrl: string): Promise<string> {
+    if (!rawUrl) return rawUrl;
+    if (rawUrl.includes('127.0.0.1:') || rawUrl.includes('localhost:')) return rawUrl;
+
+    if (
+      typeof window !== 'undefined' &&
+      window.electronAPI?.getLiveStreamProxyUrl &&
+      /^https?:/i.test(rawUrl)
+    ) {
+      try {
+        return await window.electronAPI.getLiveStreamProxyUrl(rawUrl);
+      } catch (e) {}
+    }
+    return rawUrl;
+  }
+
+  private static async resolveStreamUrl(channelId: number, forceRefresh: boolean): Promise<string> {
     const nowSec = Math.floor(Date.now() / 1000);
     const cached = this.streamCache[channelId];
+    const isLocalProxyUrl = (url?: string) =>
+      Boolean(url && (url.includes('127.0.0.1:') || url.includes('localhost:')));
 
     // 如果未过期（剩余时效 > 60 秒）且未要求强制刷新，直接返回缓存直链秒开
     if (!forceRefresh && cached && cached.playUrl && cached.expiresAt && nowSec < (cached.expiresAt - 60)) {
-      if (typeof window !== 'undefined' && (window as any).electronAPI?.getLiveStreamProxyUrl && cached.playUrl.startsWith('https://hd.rip')) {
-        try {
-          return await (window as any).electronAPI.getLiveStreamProxyUrl(cached.playUrl);
-        } catch (e) {}
+      if (isLocalProxyUrl(cached.playUrl)) {
+        // 兼容旧版本缓存：旧缓存保存了随机端口的本地代理地址，重启后必然失效
+        delete this.streamCache[channelId];
+      } else {
+        return this.proxyIfNeeded(cached.playUrl);
       }
-      return cached.playUrl;
     }
 
     let playData: any = null;
 
     try {
-      if (typeof window !== 'undefined' && (window as any).electronAPI?.getLiveStream) {
-        const res = await (window as any).electronAPI.getLiveStream(channelId);
+      if (typeof window !== 'undefined' && window.electronAPI?.getLiveStream) {
+        const res = await window.electronAPI.getLiveStream(channelId);
         if (res && res.success && res.data && res.data.url) {
           playData = res.data;
         } else {
@@ -315,7 +351,7 @@ export class LiveTvService {
         }
       } else {
         // Web 浏览器环境
-        const isDev = Boolean((import.meta as any).env?.DEV);
+        const isDev = Boolean(import.meta.env.DEV);
         const targetUrl = `https://hd.rip/api/play.php?id=${channelId}`;
         const url = isDev ? '/api/proxy?url=' + encodeURIComponent(targetUrl) : targetUrl;
         const res = await fetch(url, {
@@ -331,8 +367,8 @@ export class LiveTvService {
     }
 
     if (playData && playData.url) {
-      let finalUrl = playData.url;
-      const refUrl = playData.rawUrl || finalUrl;
+      const rawUrl: string = playData.url;
+      const refUrl = playData.rawUrl || rawUrl;
       // 解析签名过期时间戳 &e=...
       let expiresAt = nowSec + (playData.sig_ttl || 86400);
       const match = refUrl.match(/[?&]e=(\d+)/);
@@ -340,14 +376,9 @@ export class LiveTvService {
         expiresAt = parseInt(match[1], 10);
       }
 
-      if (typeof window !== 'undefined' && (window as any).electronAPI?.getLiveStreamProxyUrl && finalUrl.startsWith('https://hd.rip')) {
-        try {
-          finalUrl = await (window as any).electronAPI.getLiveStreamProxyUrl(finalUrl);
-        } catch (e) {}
-      }
-
+      // 只缓存真实直链，代理地址在返回时实时生成
       this.streamCache[channelId] = {
-        playUrl: finalUrl,
+        playUrl: rawUrl,
         sigTtl: playData.sig_ttl || 86400,
         expiresAt,
         cachedAt: Date.now()
@@ -357,12 +388,12 @@ export class LiveTvService {
         localStorage.setItem(STREAM_CACHE_KEY, JSON.stringify(this.streamCache));
       } catch (e) {}
 
-      return finalUrl;
+      return this.proxyIfNeeded(rawUrl);
     }
 
-    // 若获取失败但有旧直链，作为兜底返回
-    if (cached && cached.playUrl) {
-      return cached.playUrl;
+    // 若获取失败但有旧的可用直链，作为兜底返回
+    if (cached && cached.playUrl && !isLocalProxyUrl(cached.playUrl)) {
+      return this.proxyIfNeeded(cached.playUrl);
     }
 
     throw new Error(`无法获取频道 [${channelId}] 直链，请检查网络或稍后重试`);
@@ -374,77 +405,5 @@ export class LiveTvService {
   static async refreshStreamUrl(channelId: number): Promise<string> {
     delete this.streamCache[channelId];
     return this.getStreamUrl(channelId, true);
-  }
-
-  /**
-   * 智能分类算法：识别频道名与简介自动归类为 10 大专业分类
-   */
-  private static detectCategory(name: string, intro: string): LiveCategory {
-    const text = `${name} ${intro}`.toLowerCase();
-
-    // 1. 少儿动画
-    const kidsKeywords = [
-      '少儿', '动画', '卡通', 'cartoon', 'nick', 'disney', 'anime', '亲子', '幼幼', 
-      'yo-yo', 'yoyo', 'kids', 'baby', 'ceria', 'animax', 'boomerang', 'cn '
-    ];
-    if (kidsKeywords.some(k => text.includes(k))) {
-      return '少儿动画';
-    }
-
-    // 2. 纪录探索
-    const docKeywords = [
-      '探索', '地理', '纪实', '纪录', 'discovery', 'national geographic', 'nat geo', 
-      'history', 'bbc earth', 'animal planet', 'love nature', 'dmax', 'tlc', 'ci频道', 'crime'
-    ];
-    if (docKeywords.some(k => text.includes(k))) {
-      return '纪录探索';
-    }
-
-    // 3. 体育赛事
-    const sportKeywords = ['体育', '网球', '高球', '足球', '篮球', 'sport', 'arena', 'supersport', 'eurosport', 'spotv', 'golf', 'nba', 'premier'];
-    if (sportKeywords.some(k => text.includes(k))) {
-      return '体育赛事';
-    }
-
-    // 4. 新闻资讯
-    const newsKeywords = ['新闻', '资讯', 'news', 'cbs news', 'cnn', 'bbc news', 'france 24', 'al jazeera', '寰宇新闻', '年代新闻'];
-    if (newsKeywords.some(k => text.includes(k))) {
-      return '新闻资讯';
-    }
-
-    // 5. 港澳台 / 台湾精选
-    const twKeywords = [
-      '台湾', '中视', '华视', '民视', '三立', '东森', 'tvbs', '纬来', '八大', '年代',
-      '龙祥', '博斯', '靖天', '公视', '客家', '大爱', '壹电视', '非凡', '台视', '镜电视',
-      '国会', '原住民族', 'momo', '风水世家'
-    ];
-    const hkKeywords = ['香港', 'tvb', '翡翠', 'now', 'viu', '凤凰', '无线', '明珠', '澳亚', '澳门'];
-
-    if (twKeywords.some(k => text.includes(k))) {
-      return '台湾精选';
-    }
-    if (hkKeywords.some(k => text.includes(k))) {
-      return '港澳台';
-    }
-
-    // 6. 新马东南亚
-    const seaKeywords = ['马来西亚', 'astro', 'malaysia', '新加坡', '8tv', 'tv3', 'bernama', 'citra', 'ria', 'oasis', 'warnaa', 'vinmeen', 'qj', 'boo'];
-    if (seaKeywords.some(k => text.includes(k))) {
-      return '新马东南亚';
-    }
-
-    // 7. 国际欧美
-    const globalKeywords = ['bbc', 'cbs', 'france', 'arirang', 'nhk', 'kbs', 'sbs', 'dw', 'voa', '欧美', '韩国', '日本', '美国', '英国', 'hgtv'];
-    if (globalKeywords.some(k => text.includes(k))) {
-      return '国际欧美';
-    }
-
-    // 8. 影视综合
-    const movieKeywords = ['电影', '影院', 'hbo', '戏剧', '剧场', '影剧', 'cinema', 'action', 'hits', 'fox movies', 'warner', 'axn'];
-    if (movieKeywords.some(k => text.includes(k))) {
-      return '影视综合';
-    }
-
-    return '影视综合';
   }
 }

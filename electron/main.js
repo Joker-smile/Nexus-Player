@@ -2,6 +2,7 @@ const { app, BrowserWindow, shell, ipcMain, session } = require('electron');
 const path = require('path');
 const https = require('https');
 const http = require('http');
+const crypto = require('crypto');
 const { URL } = require('url');
 
 // 注入 Chromium 底层高保真音频优化开关与 HEVC 硬件解码支持
@@ -14,11 +15,10 @@ app.commandLine.appendSwitch('enable-accelerated-video-decode');
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
-// 禁用站点隔离机制和全局 Web 安全限制，彻底解除严格的跨域限制
-app.commandLine.appendSwitch('disable-site-isolation-trials');
-app.commandLine.appendSwitch('disable-web-security');
 
 let mainWindow = null;
+// 本地流代理一次性令牌：仅允许渲染进程通过 IPC 获取，防止同机其他程序滥用
+const proxyToken = crypto.randomBytes(16).toString('hex');
 
 function createWindow() {
   const iconPath = path.join(__dirname, '../build/icon.ico');
@@ -36,6 +36,9 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
+      devTools: !app.isPackaged,
+      backgroundThrottling: false, // 最小化时保持音频/直播不降频
       webSecurity: false, // 允许播放任意第三方 .m3u8 跨域流
     },
   });
@@ -53,9 +56,12 @@ function createWindow() {
   });
 
   // 区分开发模式与打包模式
-  const isDev = !app.isPackaged && process.env.NODE_ENV === 'development';
+  const isDev = !app.isPackaged;
   if (isDev) {
-    mainWindow.loadURL('http://localhost:5173');
+    // electron:dev 时优先连接 Vite；若开发服务器未启动则回退到已构建产物
+    mainWindow.loadURL('http://localhost:5173').catch(() => {
+      mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+    });
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
@@ -191,6 +197,39 @@ ipcMain.handle('hdrip-get-channels', async () => {
 let proxyPort = 0;
 let proxyServer = null;
 
+function isPrivateHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+  if (host === '0.0.0.0' || host === '::1' || host === '::') return true;
+  // 纯数字 / 十六进制形式（2130706433、0x7f000001）可能绕过 IPv4 点分检测
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true;
+
+  const m = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+  }
+  // 禁止 IPv6 字面量，避免 SSRF 探测内网
+  if (host.includes(':')) return true;
+  return false;
+}
+
+function isSafeProxyTarget(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    return !isPrivateHost(u.hostname);
+  } catch (e) {
+    return false;
+  }
+}
+
 function startLocalStreamProxy() {
   if (proxyServer) return;
   proxyServer = http.createServer((req, res) => {
@@ -206,11 +245,21 @@ function startLocalStreamProxy() {
 
     try {
       const parsedReqUrl = new URL(req.url, `http://127.0.0.1:${proxyPort}`);
+      if (parsedReqUrl.searchParams.get('token') !== proxyToken) {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        return res.end('Forbidden');
+      }
+
       const targetUrl = parsedReqUrl.searchParams.get('url');
 
       if (!targetUrl) {
         res.writeHead(400, { 'Content-Type': 'text/plain' });
         return res.end('Missing url parameter');
+      }
+
+      if (!isSafeProxyTarget(targetUrl)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        return res.end('Target not allowed');
       }
 
       const u = new URL(targetUrl);
@@ -254,7 +303,7 @@ function startLocalStreamProxy() {
                 fullTsUrl += query;
               }
 
-              return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(fullTsUrl)}`;
+              return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(fullTsUrl)}&token=${proxyToken}`;
             }).join('\n');
 
             res.writeHead(200, {
@@ -306,7 +355,8 @@ function startLocalStreamProxy() {
 ipcMain.handle('hdrip-proxy-url', (_event, rawUrl) => {
   if (!rawUrl || !proxyPort) return rawUrl;
   if (rawUrl.includes('127.0.0.1:')) return rawUrl;
-  return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(rawUrl)}`;
+  if (!isSafeProxyTarget(rawUrl)) return rawUrl;
+  return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(rawUrl)}&token=${proxyToken}`;
 });
 
 ipcMain.handle('hdrip-get-stream', async (_event, channelId) => {
@@ -323,7 +373,9 @@ ipcMain.handle('hdrip-get-stream', async (_event, channelId) => {
 
       // 如果返回了包含 url 的有效直链数据
       if (json && json.url) {
-        const proxiedUrl = proxyPort ? `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(json.url)}` : json.url;
+        const proxiedUrl = (proxyPort && isSafeProxyTarget(json.url))
+          ? `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(json.url)}&token=${proxyToken}`
+          : json.url;
         return {
           success: true,
           data: {
@@ -426,10 +478,12 @@ app.whenReady().then(() => {
     }
   );
 
-  // 忽略部分视频源可能存在的不受信任或过期 HTTPS 证书
+  // 仅对视频流/直播域名放行不受信任证书，避免全局信任所有 HTTPS 站点
   app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
     event.preventDefault();
-    callback(true); // 允许通过
+    const isHdripHost = /^https:\/\/([^/]+\.)?hd\.rip\//i.test(url);
+    const isStreamResource = /\.(m3u8|ts|mp4|m4s|flv|mkv|mp3|aac)(\?|#|$)/i.test(url);
+    callback(isHdripHost || isStreamResource);
   });
 
   createWindow();

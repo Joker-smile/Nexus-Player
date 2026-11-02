@@ -2,7 +2,7 @@
 
 > **基于 Electron 29 + Vue 3 + Vite + ArtPlayer 5 + HLS.js + Capacitor 构建的高性能全平台桌面与移动端播放器。**
 
-[![Version](https://img.shields.io/badge/version-1.0.0-6366f1.svg)](README.md)
+[![Version](https://img.shields.io/badge/version-1.0.2-6366f1.svg)](README.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android-blue.svg)](README.md)
 [![Electron](https://img.shields.io/badge/Electron-29.1.5-9061f9.svg)](README.md)
 [![Vue](https://img.shields.io/badge/Vue-3.4-42b883.svg)](README.md)
@@ -23,10 +23,9 @@
 
 | Releases 产物名称 | 运行平台 | 特性说明与使用指南 |
 | :--- | :--- | :--- |
-| **`NexusPlayer-1.0.0-win-portable.exe`** | **Windows 64位** | **推荐！单文件绿色独立版**。单一 `.exe` 文件，随身 U 盘双击即开即用，纯绿色不写注册表。 |
-| **`NexusPlayer-1.0.0-arm64.dmg`** / **`mac.zip`** | **macOS (Mac)** | 苹果 Mac 原生桌面端。因为是开源免签应用，**首次打开如果提示“文件已损坏”或“无法验证开发者”，请在应用图标上按住 `Control` 键并右键选择“打开”即可，或通过终端执行 `sudo xattr -rd com.apple.quarantine /Applications/NexusPlayer.app` 解除限制**。 |
-| **`NexusPlayer-1.0.apk`** | **Android (安卓)** | **推荐！手机平板专用版本**。支持全局 16:9 横屏/竖屏完美自适应布局，隐藏重复元素，手感顺滑。*(注：当前 APK 暂需通过本地 Capacitor 或 Android Studio 编译获取，详见下方打包指令)* |
-| **`latest.yml`** / **`latest-mac.yml`** | **配置与更新** | Electron 自动更新系统所需的校验配置文件，普通用户下载时直接忽略即可。 |
+| **`NexusPlayer-1.0.2-win-portable.exe`** | **Windows 64位** | **推荐！单文件绿色独立版**。单一 `.exe` 文件，随身 U 盘双击即开即用，纯绿色不写注册表。 |
+| **`NexusPlayer-1.0.2-arm64.dmg`** / **`mac.zip`** | **macOS (Mac)** | 苹果 Mac 原生桌面端。因为是开源免签应用，**首次打开如果提示“文件已损坏”或“无法验证开发者”，请在应用图标上按住 `Control` 键并右键选择“打开”即可，或通过终端执行 `sudo xattr -rd com.apple.quarantine /Applications/NexusPlayer.app` 解除限制**。 |
+| **`NexusPlayer-1.0.2.apk`** | **Android (安卓)** | **推荐！手机平板专用版本**。支持全局 16:9 横屏/竖屏完美自适应布局，隐藏重复元素，手感顺滑。Release 版本已启用 R8 代码压缩与资源裁剪，体积更小。 |
 
 ---
 
@@ -60,6 +59,16 @@
 - **彻底消除重音/声音叠加**：拦截 HTML5 `<video>` 默认 `src` 竞态赋值，由 `Hls.js` 独占控制 `MediaSource`；建立原子级强力销毁机制。
 - **彻底消除声音沙哑/破音**：调校 `Hls.js` 缓冲区参数（`maxBufferHole: 0.1`）、`maxAudioFramesDrift: 1`。
 
+### 7. ⚡ 1.0.2 性能与稳定性优化
+- **首屏秒开**：最近更新列表采用 `stale-while-revalidate` 缓存（10 分钟 TTL），先渲染本地缓存再后台静默刷新。
+- **按需加载播放器**：ArtPlayer + Hls.js 内核拆分为独立异步 chunk，首屏不再加载约 750 KB 的播放器代码。
+- **多源并发**：首屏请求使用 `Promise.any` 取最快返回的数据源；多线路补全带 5 分钟缓存与并发去重。
+- **搜索防竞态**：请求序号校验，慢请求不会覆盖新搜索结果；分页加载修复重复/跳过页码问题。
+- **大列表流畅**：封面图 `loading="lazy"` + `referrerpolicy="no-referrer"` + 失败占位图，列表项启用 `content-visibility` 跳过屏外渲染。
+- **历史写入节流**：观看进度每 5 秒最多落盘一次，直播不写历史，切换/退出时强制 flush。
+- **安全加固**：Electron 移除全局 `disable-web-security`，启用 `sandbox`；本地流代理增加一次性 token 与 SSRF 内网拦截；证书错误仅对视频流域名放行。
+- **工程质量**：`vue-tsc` 类型检查 + Vitest 单元测试纳入 CI 门禁，构建前必须通过。
+
 ---
 
 ## 📦 编译与开发命令指南
@@ -78,10 +87,22 @@ pnpm run dev
 pnpm run electron:dev
 ```
 
+### ✅ 1.1 质量检查 (提交前必跑)
+```bash
+# TypeScript / Vue 类型检查
+pnpm run typecheck
+
+# Vitest 单元测试 (单次运行)
+pnpm run test:run
+
+# 类型检查 + 生产构建
+pnpm run build:check
+```
+
 ### 🪟 2. 桌面端打包 (Windows / macOS)
 ```bash
 # 自动清理进程并打包 Windows 独立免安装版 (.exe)
-# 产物位置: release/NexusPlayer-1.0.0-win-portable.exe
+# 产物位置: release/NexusPlayer-1.0.2-win-portable.exe
 pnpm run build:win
 
 # 打包 macOS 客户端 (.dmg / .zip) - 需要在 Mac 系统环境运行
@@ -102,12 +123,16 @@ pnpm run cap:sync
 # 步骤 2：使用 Android Studio 直接打开原生工程进行调试 (可选)
 pnpm run cap:open
 
-# 步骤 3：命令行一键编译 APK 安装包
+# 步骤 3：命令行一键编译 APK 安装包 (Debug 可直接安装)
 cd android
 ./gradlew assembleDebug
+
+# 或编译启用 R8 压缩的 Release 版 (默认使用 debug 证书签名，可直接安装)
+./gradlew assembleRelease
 ```
 > 编译完成后，Android 安装包将生成于此路径：
-> `android/app/build/outputs/apk/debug/NexusPlayer-1.0.apk`
+> `android/app/build/outputs/apk/debug/NexusPlayer-1.0.2-debug.apk`
+> `android/app/build/outputs/apk/release/NexusPlayer-1.0.2-release.apk`
 
 ---
 
@@ -120,7 +145,7 @@ pc_player/
 │       └── build.yml      # GitHub Actions 跨平台 (Win/Mac) 云端自动打包工作流
 ├── android/               # Capacitor 安卓原生工程目录
 │   └── app/build/outputs/apk/debug/
-│       └── NexusPlayer-1.0.apk  # 编译打包生成的安卓 APK 安装包
+│       └── NexusPlayer-1.0.2-debug.apk  # 编译打包生成的安卓 APK 安装包
 ├── build/                 # 应用品牌图标资源 (icon.ico / icon.png)
 ├── capacitor.config.json  # Capacitor 安卓 APK 移动端打包配置文件
 ├── electron/              # Electron 主进程与 IPC 层 (main.js / preload.js)
@@ -133,9 +158,13 @@ pc_player/
 │   ├── services/
 │   │   ├── settingsService.ts   # 用户自定义视频源与解析接口 LocalStorage 持久化服务
 │   │   ├── userLibraryService.ts # 追番与历史记录 LocalStorage 数据持久化服务
+│   │   ├── liveTvService.ts     # 电视直播频道与直链服务 (直链缓存/并发去重)
 │   │   └── videoService.ts # 跨平台数据请求 (CapacitorHttp 原生隔离) 与多源自动切线
+│   ├── utils/               # 纯逻辑工具函数 (标题归一化/时间格式化/线路解析/分类)
+│   │   └── __tests__/       # Vitest 单元测试
 │   └── App.vue            # 主界面 (TitleBar、导航栏、追番侧边栏按钮、手机端全屏 16:9 自适应)
-├── release/               # 桌面打包产物目录 (NexusPlayer-1.0.0-win-portable.exe)
+├── release/               # 桌面打包产物目录 (NexusPlayer-1.0.2-win-portable.exe)
+├── vitest.config.ts       # 单元测试配置
 ├── package.json           # 依赖配置与构建脚本
 └── README.md              # 本说明文档
 ```

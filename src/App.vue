@@ -160,7 +160,7 @@
                   :class="{ active: currentLiveChannel?.id === ch.id }"
                   @click="playLiveChannel(ch)"
                 >
-                  <img v-if="ch.logo" :src="ch.logo" class="live-ch-logo" loading="lazy" />
+                  <img v-if="ch.logo" :src="ch.logo" class="live-ch-logo" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
                   <span class="live-ch-name" :title="ch.name">{{ ch.name }}</span>
                   <span class="live-ch-codec" v-if="ch.codec">{{ ch.codec }}</span>
                 </button>
@@ -330,7 +330,7 @@
             >
               <span class="iptv-item-index">{{ String(idx + 1).padStart(3, '0') }}</span>
               <div class="iptv-item-logo">
-                <img v-if="ch.logo" :src="ch.logo" :alt="ch.name" loading="lazy" />
+                <img v-if="ch.logo" :src="ch.logo" :alt="ch.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
                 <span v-else class="iptv-item-fallback">📺</span>
               </div>
               <div class="iptv-item-content">
@@ -462,7 +462,7 @@
             @click="selectVideo(item)"
           >
             <div class="cover-wrapper">
-              <img :src="item.cover" :alt="item.title" loading="lazy" />
+              <img :src="item.cover" :alt="item.title" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
               <div class="cover-overlay">
                 <span class="play-icon">▶</span>
               </div>
@@ -518,26 +518,28 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
-import { VideoDetail, VideoEpisode } from './types/video';
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, shallowRef, defineAsyncComponent } from 'vue';
+import type { VideoDetail, VideoEpisode } from './types/video';
 import { VideoService } from './services/videoService';
-import { UserLibraryService, WatchHistoryItem } from './services/userLibraryService';
-import { LiveChannel, LiveCategory } from './types/live';
+import { UserLibraryService, type WatchHistoryItem } from './services/userLibraryService';
+import type { LiveChannel, LiveCategory } from './types/live';
 import { LiveTvService } from './services/liveTvService';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
-import PlayerView from './components/PlayerView.vue';
+import { onImageError } from './utils/image';
 import TitleBar from './components/TitleBar.vue';
 import UserLibraryModal from './components/UserLibraryModal.vue';
 import SettingsModal from './components/SettingsModal.vue';
 import TvLiveOverlay from './components/TvLiveOverlay.vue';
 import { TvRemoteService, type TvKeyEvent } from './services/tvRemoteService';
-import { SettingsService } from './services/settingsService';
+
+// 播放器内核（ArtPlayer + Hls.js）按需加载，避免拖慢首屏
+const PlayerView = defineAsyncComponent(() => import('./components/PlayerView.vue'));
 
 // 响应式状态
-const isElectron = ref(typeof window !== 'undefined' && Boolean((window as any).electronAPI));
+const isElectron = ref(typeof window !== 'undefined' && Boolean(window.electronAPI));
 const searchKeyword = ref('');
-const videoList = ref<VideoDetail[]>([]);
+const videoList = shallowRef<VideoDetail[]>([]);
 const loading = ref(false);
 const loadingMore = ref(false);
 const currentPage = ref(1);
@@ -642,6 +644,7 @@ const handleTvNumberInput = (num: number) => {
 
 let lastBackTime = 0;
 const handleTvExitApp = () => {
+  flushHistory();
   const now = Date.now();
   if (now - lastBackTime < 2500) {
     if (Capacitor.isNativePlatform()) {
@@ -665,7 +668,7 @@ const scrollToFocusedVod = () => {
 };
 
 // 电视直播状态
-const liveChannels = ref<LiveChannel[]>([]);
+const liveChannels = shallowRef<LiveChannel[]>([]);
 const loadingLiveChannels = ref(false);
 const selectedLiveCategory = ref<LiveCategory>('全部');
 const liveCategories: LiveCategory[] = [
@@ -712,7 +715,8 @@ const libraryInitialTab = ref<'favorites' | 'history'>('favorites');
 const showSettingsModal = ref(false);
 
 const handleSettingsSaved = () => {
-  loadLatestUpdates(1);
+  VideoService.clearCache();
+  loadLatestUpdates(1, true);
 };
 
 const favoritesCount = ref(0);
@@ -748,9 +752,32 @@ const openHistoryModal = () => {
   showLibraryModal.value = true;
 };
 
+// 观看历史节流写入：每 5 秒最多落盘一次，直播不写入历史
+const HISTORY_SAVE_INTERVAL = 5000;
+let historySaveTimer: ReturnType<typeof setTimeout> | null = null;
+let lastHistorySaveAt = 0;
+let pendingHistory: Omit<WatchHistoryItem, 'updatedAt'> | null = null;
+
+const persistPendingHistory = () => {
+  if (!pendingHistory) return;
+  UserLibraryService.saveWatchHistory(pendingHistory);
+  pendingHistory = null;
+  lastHistorySaveAt = Date.now();
+  refreshLibraryCounts();
+};
+
+const flushHistory = () => {
+  if (historySaveTimer) {
+    clearTimeout(historySaveTimer);
+    historySaveTimer = null;
+  }
+  persistPendingHistory();
+};
+
 const handleTimeUpdate = (data: { currentTime: number; duration: number }) => {
-  if (!activeVideo.value || !currentEpisodeUrl.value) return;
-  UserLibraryService.saveWatchHistory({
+  if (!activeVideo.value || !currentEpisodeUrl.value || isLivePlayback.value) return;
+
+  pendingHistory = {
     videoId: activeVideo.value.id,
     videoTitle: activeVideo.value.title,
     cover: activeVideo.value.cover,
@@ -761,8 +788,21 @@ const handleTimeUpdate = (data: { currentTime: number; duration: number }) => {
     epUrl: currentEpisodeUrl.value,
     currentTime: data.currentTime,
     duration: data.duration,
-  });
-  refreshLibraryCounts();
+  };
+
+  const elapsed = Date.now() - lastHistorySaveAt;
+  if (elapsed >= HISTORY_SAVE_INTERVAL) {
+    if (historySaveTimer) {
+      clearTimeout(historySaveTimer);
+      historySaveTimer = null;
+    }
+    persistPendingHistory();
+  } else if (!historySaveTimer) {
+    historySaveTimer = setTimeout(() => {
+      historySaveTimer = null;
+      persistPendingHistory();
+    }, HISTORY_SAVE_INTERVAL - elapsed);
+  }
 };
 
 const continueFromHistory = (historyItem: WatchHistoryItem) => {
@@ -933,6 +973,7 @@ const playLiveChannel = async (channel: LiveChannel) => {
 };
 
 const closeLivePlayer = () => {
+  flushHistory();
   activeVideo.value = null;
   isLivePlayback.value = false;
   currentLiveChannel.value = null;
@@ -997,35 +1038,72 @@ const handleAutoSwitchLine = () => {
 
 // 播放状态持久化存储 (防止刷新 F5 重置回首页)
 const savePlayingState = () => {
+  if (typeof sessionStorage === 'undefined') return;
+
   if (activeVideo.value) {
+    const line = activeVideo.value.lines[currentLineIndex.value] || activeVideo.value.lines[0];
     const state = {
-      video: activeVideo.value,
-      lineIdx: currentLineIndex.value,
+      // 只保存当前线路，避免把整部剧集树写进 sessionStorage 造成配额压力
+      video: {
+        id: activeVideo.value.id,
+        title: activeVideo.value.title,
+        cover: activeVideo.value.cover,
+        type: activeVideo.value.type,
+        year: activeVideo.value.year,
+        area: activeVideo.value.area,
+        actor: activeVideo.value.actor,
+        director: activeVideo.value.director,
+        desc: activeVideo.value.desc,
+        remarks: activeVideo.value.remarks,
+        updateTime: activeVideo.value.updateTime,
+        lines: line ? [{
+          sourceName: line.sourceName,
+          parserUrl: line.parserUrl,
+          episodes: line.episodes,
+        }] : [],
+      },
+      lineIdx: 0,
       epName: currentEpisodeName.value,
       epUrl: currentEpisodeUrl.value,
       initialTime: currentInitialTime.value,
       isLive: isLivePlayback.value,
-      liveChannel: currentLiveChannel.value
+      liveChannel: currentLiveChannel.value,
     };
-    sessionStorage.setItem('NEXUS_PLAYING_STATE', JSON.stringify(state));
-    location.hash = `play=${activeVideo.value.id}&ep=${encodeURIComponent(currentEpisodeName.value)}`;
+
+    try {
+      sessionStorage.setItem('NEXUS_PLAYING_STATE', JSON.stringify(state));
+    } catch (e) {
+      console.warn('保存播放状态失败:', e);
+    }
+
+    // 使用 replaceState 避免每切一集都污染浏览器/系统返回栈
+    try {
+      const hash = `#play=${encodeURIComponent(activeVideo.value.id)}&ep=${encodeURIComponent(currentEpisodeName.value)}`;
+      history.replaceState(null, document.title, `${location.pathname}${location.search}${hash}`);
+    } catch (e) {}
   } else {
-    sessionStorage.removeItem('NEXUS_PLAYING_STATE');
+    try {
+      sessionStorage.removeItem('NEXUS_PLAYING_STATE');
+    } catch (e) {}
     if (location.hash.startsWith('#play=')) {
-      history.pushState('', document.title, window.location.pathname + window.location.search);
+      try {
+        history.replaceState(null, document.title, `${location.pathname}${location.search}`);
+      } catch (e) {}
     }
   }
 };
 
 // 恢复上次播放状态
 const restorePlayingState = (): boolean => {
+  if (typeof sessionStorage === 'undefined') return false;
   const raw = sessionStorage.getItem('NEXUS_PLAYING_STATE');
   if (raw) {
     try {
       const state = JSON.parse(raw);
       if (state && state.video) {
         activeVideo.value = state.video;
-        currentLineIndex.value = state.lineIdx || 0;
+        const lineCount = Array.isArray(state.video.lines) ? state.video.lines.length : 0;
+        currentLineIndex.value = Math.min(Math.max(0, state.lineIdx || 0), Math.max(0, lineCount - 1));
         currentEpisodeName.value = state.epName || '';
         currentEpisodeUrl.value = state.epUrl || '';
         currentInitialTime.value = state.initialTime || 0;
@@ -1033,6 +1111,10 @@ const restorePlayingState = (): boolean => {
           isLivePlayback.value = true;
           currentLiveChannel.value = state.liveChannel || null;
           currentNavMode.value = 'live';
+        } else {
+          isLivePlayback.value = false;
+          currentLiveChannel.value = null;
+          currentNavMode.value = 'vod';
         }
         return true;
       }
@@ -1045,6 +1127,7 @@ const restorePlayingState = (): boolean => {
 
 // 关闭播放器
 const closePlayer = () => {
+  flushHistory();
   activeVideo.value = null;
   isLivePlayback.value = false;
   currentLiveChannel.value = null;
@@ -1100,19 +1183,31 @@ watch(currentEpisodeUrl, (newUrl) => {
   }
 });
 
-// 加载全网最近实时更新 (预加载前 3 页)
-const loadLatestUpdates = async (page: number = 1) => {
+// 加载全网最近实时更新
+let searchSeq = 0;
+let scrollRaf = 0;
+
+const loadLatestUpdates = async (page: number = 1, forceRefresh: boolean = false) => {
   if (page === 1) {
-    loading.value = true;
+    searchSeq++; // 使仍在进行中的旧搜索失效
+    const hasCachedHome =
+      videoList.value.length > 0 &&
+      !searchKeyword.value.trim() &&
+      currentSectionTitle.value === '全网最近更新';
+
+    if (!hasCachedHome) {
+      loading.value = true;
+      videoList.value = [];
+    }
     currentPage.value = 1;
-    videoList.value = [];
     currentSectionTitle.value = '全网最近更新';
     searchKeyword.value = '';
 
     try {
-      const items = await VideoService.getPreloadedUpdates();
-      videoList.value = items;
-      currentPage.value = 3;
+      const items = await VideoService.getLatestUpdates(1, forceRefresh);
+      if (items.length > 0 || !hasCachedHome) {
+        videoList.value = items;
+      }
     } catch (err) {
       console.error('获取最新更新失败:', err);
     } finally {
@@ -1122,7 +1217,7 @@ const loadLatestUpdates = async (page: number = 1) => {
     loadingMore.value = true;
     try {
       const items = await VideoService.getLatestUpdates(page);
-      videoList.value.push(...items);
+      videoList.value = [...videoList.value, ...items];
     } catch (err) {
       console.error('加载下一页更新失败:', err);
     } finally {
@@ -1140,18 +1235,22 @@ const loadNextPage = () => {
   }
 };
 
-// 监听页面触底滚动
+// 监听页面触底滚动（rAF 合并 + 被动监听）
 const handleScroll = () => {
-  if (loading.value || loadingMore.value) return;
-  if (searchKeyword.value.trim()) return;
+  if (scrollRaf) return;
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0;
+    if (loading.value || loadingMore.value) return;
+    if (searchKeyword.value.trim()) return;
 
-  const scrollHeight = document.documentElement.scrollHeight;
-  const scrollTop = document.documentElement.scrollTop || document.body.scrollTop;
-  const clientHeight = document.documentElement.clientHeight;
+    const scrollHeight = document.documentElement.scrollHeight;
+    const scrollTop = document.documentElement.scrollTop || document.body.scrollTop;
+    const clientHeight = document.documentElement.clientHeight;
 
-  if (scrollTop + clientHeight >= scrollHeight - 350) {
-    loadNextPage();
-  }
+    if (scrollTop + clientHeight >= scrollHeight - 350) {
+      loadNextPage();
+    }
+  });
 };
 
 const searchInputRef = ref<HTMLInputElement | null>(null);
@@ -1181,10 +1280,12 @@ const clearSearch = () => {
   loadLatestUpdates(1);
 };
 
-// 搜索视频
+// 搜索视频（带请求序号，避免慢请求覆盖新结果）
 const doSearch = async (page: number = 1) => {
   const query = getQueryText();
   if (!query) return; // 避免软键盘 IME 输入法确认 Enter 导致的空关键词回跳首页
+
+  const seq = ++searchSeq;
 
   // 如果在播放页搜索，自动关闭播放器以展示搜索结果
   if (activeVideo.value) {
@@ -1203,17 +1304,21 @@ const doSearch = async (page: number = 1) => {
 
   try {
     const items = await VideoService.searchVideos(query, page);
+    if (seq !== searchSeq) return; // 已有更新的搜索请求，丢弃本次结果
+
     if (page === 1) {
       videoList.value = items;
     } else {
-      videoList.value.push(...items);
+      videoList.value = [...videoList.value, ...items];
     }
   } catch (err) {
     console.error('搜索异常:', err);
   } finally {
-    searching.value = false;
-    loading.value = false;
-    loadingMore.value = false;
+    if (seq === searchSeq) {
+      searching.value = false;
+      loading.value = false;
+      loadingMore.value = false;
+    }
   }
 };
 
@@ -1526,28 +1631,54 @@ onMounted(() => {
   // 2. 启动即握手 hd.rip 并自动拉取最新直播频道与直链
   LiveTvService.initService();
 
-  // 纯电视专版：开机秒播电视频道
+  // 首屏缓存优先渲染，再后台静默刷新
+  const cachedLatest = VideoService.getCachedLatestUpdates();
+  if (cachedLatest.length > 0) {
+    videoList.value = cachedLatest;
+    currentPage.value = 1;
+    loading.value = false;
+  }
+
   const restored = restorePlayingState();
   fetchLiveChannels().then(() => {
-    if (!restored && filteredLiveChannels.value.length > 0 && !activeVideo.value) {
+    // 只有用户上次停留在直播模式时才自动播放首个频道，尊重“影视点播”偏好
+    if (
+      !restored &&
+      currentNavMode.value === 'live' &&
+      filteredLiveChannels.value.length > 0 &&
+      !activeVideo.value
+    ) {
       playLiveChannel(filteredLiveChannels.value[0]);
     }
   });
 
-  loadLatestUpdates(1);
+  loadLatestUpdates(1, true);
   refreshLibraryCounts();
   if (restored) {
     console.log('成功从本地恢复上次刷新前的播放界面！');
   }
-  
-  window.addEventListener('scroll', handleScroll);
+
+  window.addEventListener('scroll', handleScroll, { passive: true });
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 });
 
+const handleVisibilityChange = () => {
+  if (document.visibilityState === 'hidden') {
+    flushHistory();
+  }
+};
+
 onBeforeUnmount(() => {
+  flushHistory();
   if (unregisterTvRemote) {
     unregisterTvRemote();
   }
   window.removeEventListener('scroll', handleScroll);
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+  if (scrollRaf) {
+    cancelAnimationFrame(scrollRaf);
+    scrollRaf = 0;
+  }
 });
 </script>
 
@@ -1556,7 +1687,7 @@ onBeforeUnmount(() => {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: radial-gradient(circle at 50% 0%, #1e1b4b 0%, #0b0f19 70%);
+  background: #141414;
 }
 
 .app-header {
@@ -1610,7 +1741,7 @@ onBeforeUnmount(() => {
 .version-tag {
   font-size: 10px;
   color: var(--accent-primary);
-  background: rgba(99, 102, 241, 0.15);
+  background: rgba(200, 147, 60, 0.15);
   padding: 2px 6px;
   border-radius: 4px;
   font-weight: 600;
@@ -1634,7 +1765,7 @@ onBeforeUnmount(() => {
 .search-box:focus-within {
   background: rgba(255, 255, 255, 0.09);
   border-color: var(--accent-primary);
-  box-shadow: 0 0 20px rgba(99, 102, 241, 0.3);
+  box-shadow: 0 0 0 3px rgba(200, 147, 60, 0.12);
 }
 
 .search-icon {
@@ -1664,7 +1795,7 @@ onBeforeUnmount(() => {
   height: 28px;
   padding: 0 14px;
   background: var(--accent-gradient);
-  color: #fff;
+  color: #141414;
   font-weight: 600;
   font-size: 12px;
   border-radius: 14px;
@@ -1736,7 +1867,7 @@ onBeforeUnmount(() => {
 
 .fav-toggle-btn {
   background: rgba(255, 255, 255, 0.08);
-  color: #f1f5f9;
+  color: #eef0f4;
   font-size: 13px;
   font-weight: 600;
   padding: 6px 16px;
@@ -1754,16 +1885,16 @@ onBeforeUnmount(() => {
 }
 
 .fav-toggle-btn:hover {
-  background: rgba(236, 72, 153, 0.25);
-  color: #ec4899;
-  border-color: rgba(236, 72, 153, 0.5);
+  background: rgba(138, 71, 38, 0.25);
+  color: #d6a54c;
+  border-color: rgba(200, 147, 60, 0.5);
 }
 
 .fav-toggle-btn.active {
-  background: linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%);
-  color: #fff;
+  background: #c8933c;
+  color: #141414;
   border-color: transparent;
-  box-shadow: 0 4px 15px rgba(236, 72, 153, 0.4);
+  box-shadow: 0 4px 12px rgba(200, 147, 60, 0.22);
 }
 
 .app-body {
@@ -1839,11 +1970,11 @@ onBeforeUnmount(() => {
   gap: 4px;
   font-size: 12px;
   font-weight: 600;
-  color: #c084fc;
-  background: rgba(192, 132, 252, 0.15);
+  color: #d6a54c;
+  background: rgba(214, 165, 76, 0.15);
   padding: 2px 8px;
   border-radius: 10px;
-  border: 1px solid rgba(192, 132, 252, 0.3);
+  border: 1px solid rgba(214, 165, 76, 0.3);
   width: fit-content;
 }
 
@@ -1972,9 +2103,9 @@ onBeforeUnmount(() => {
 }
 
 .ep-group-tabs button.active {
-  background: rgba(99, 102, 241, 0.3);
-  color: #a5b4fc;
-  border: 1px solid rgba(99, 102, 241, 0.5);
+  background: rgba(200, 147, 60, 0.3);
+  color: #e0bc7a;
+  border: 1px solid rgba(200, 147, 60, 0.5);
 }
 
 .episodes-grid {
@@ -2015,7 +2146,7 @@ onBeforeUnmount(() => {
 
 .episodes-grid button.active {
   background: var(--accent-gradient);
-  color: #fff;
+  color: #141414;
   font-weight: 600;
   border-color: transparent;
 }
@@ -2051,19 +2182,21 @@ onBeforeUnmount(() => {
   transition: all 0.3s ease;
   display: flex;
   flex-direction: column;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
 }
 
 .video-card:hover {
-  transform: translateY(-6px);
-  box-shadow: 0 12px 30px rgba(99, 102, 241, 0.25);
-  border-color: rgba(99, 102, 241, 0.4);
+  transform: translateY(-4px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  border-color: rgba(200, 147, 60, 0.35);
 }
 
 .cover-wrapper {
   position: relative;
   aspect-ratio: 3 / 4;
   overflow: hidden;
-  background: #1e293b;
+  background: #1f2022;
 }
 
 .cover-wrapper img {
@@ -2103,8 +2236,8 @@ onBeforeUnmount(() => {
   bottom: 8px;
   right: 8px;
   font-size: 11px;
-  background: rgba(15, 23, 42, 0.85);
-  color: #a5b4fc;
+  background: rgba(20, 20, 20, 0.85);
+  color: #e0bc7a;
   padding: 2px 8px;
   border-radius: 4px;
   backdrop-filter: blur(4px);
@@ -2171,8 +2304,8 @@ onBeforeUnmount(() => {
 
 .ring-inner {
   inset: 10px;
-  border-bottom-color: #ec4899;
-  border-left-color: #ec4899;
+  border-bottom-color: #8a4726;
+  border-left-color: #8a4726;
   animation: spin-reverse 0.9s cubic-bezier(0.5, 0, 0.5, 1) infinite;
 }
 
@@ -2463,7 +2596,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  background: rgba(15, 23, 42, 0.6);
+  background: rgba(20, 20, 20, 0.6);
   padding: 4px;
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -2477,7 +2610,7 @@ onBeforeUnmount(() => {
   border-radius: 16px;
   font-size: 13px;
   font-weight: 600;
-  color: #94a3b8;
+  color: #9aa0a8;
   background: transparent;
   border: none;
   cursor: pointer;
@@ -2485,14 +2618,14 @@ onBeforeUnmount(() => {
 }
 
 .nav-tab-btn:hover {
-  color: #f8fafc;
+  color: #ffffff;
   background: rgba(255, 255, 255, 0.06);
 }
 
 .nav-tab-btn.active {
-  color: #fff;
-  background: linear-gradient(135deg, #6366f1, #4f46e5);
-  box-shadow: 0 2px 10px rgba(99, 102, 241, 0.4);
+  color: #141414;
+  background: #c8933c;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 .live-dot-badge {
@@ -2507,13 +2640,13 @@ onBeforeUnmount(() => {
 }
 
 .sync-live-btn {
-  background: rgba(99, 102, 241, 0.15) !important;
-  border-color: rgba(99, 102, 241, 0.3) !important;
-  color: #a5b4fc !important;
+  background: rgba(200, 147, 60, 0.15) !important;
+  border-color: rgba(200, 147, 60, 0.3) !important;
+  color: #e0bc7a !important;
 }
 
 .sync-live-btn:hover {
-  background: rgba(99, 102, 241, 0.35) !important;
+  background: rgba(200, 147, 60, 0.35) !important;
   color: #fff !important;
 }
 
@@ -2555,7 +2688,7 @@ onBeforeUnmount(() => {
   height: calc(100vh - 110px);
   position: sticky;
   top: 80px;
-  background: rgba(18, 24, 38, 0.75);
+  background: rgba(26, 27, 29, 0.75);
   backdrop-filter: blur(16px);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -2566,7 +2699,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  background: rgba(15, 23, 42, 0.6);
+  background: rgba(20, 20, 20, 0.6);
 }
 
 .iptv-title-row {
@@ -2588,7 +2721,7 @@ onBeforeUnmount(() => {
 .iptv-title-text {
   font-size: 16px;
   font-weight: 700;
-  color: #f8fafc;
+  color: #ffffff;
 }
 
 .iptv-total-badge {
@@ -2622,14 +2755,14 @@ onBeforeUnmount(() => {
   background: transparent;
   border: none;
   outline: none;
-  color: #f1f5f9;
+  color: #eef0f4;
   font-size: 13px;
 }
 
 .iptv-search-clear {
   background: none;
   border: none;
-  color: #94a3b8;
+  color: #9aa0a8;
   cursor: pointer;
   font-size: 12px;
   padding: 2px 6px;
@@ -2664,7 +2797,7 @@ onBeforeUnmount(() => {
   padding: 6px 2px;
   border-radius: 6px;
   font-size: 11px;
-  color: #94a3b8;
+  color: #9aa0a8;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.06);
   cursor: pointer;
@@ -2679,14 +2812,14 @@ onBeforeUnmount(() => {
 .iptv-cat-pill:hover {
   background: rgba(255, 255, 255, 0.12);
   color: #fff;
-  border-color: rgba(99, 102, 241, 0.4);
+  border-color: rgba(200, 147, 60, 0.4);
 }
 
 .iptv-cat-pill.active {
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
-  color: #fff;
-  border-color: rgba(139, 92, 246, 0.8);
-  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+  background: #c8933c;
+  color: #141414;
+  border-color: rgba(200, 147, 60, 0.8);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
   font-weight: 600;
 }
 
@@ -2700,9 +2833,9 @@ onBeforeUnmount(() => {
 
 .iptv-switching-tag {
   font-size: 10px;
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.15);
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #c8933c;
+  background: rgba(200, 147, 60, 0.15);
+  border: 1px solid rgba(200, 147, 60, 0.3);
   padding: 1px 5px;
   border-radius: 4px;
   margin-left: 6px;
@@ -2710,8 +2843,8 @@ onBeforeUnmount(() => {
 }
 
 .iptv-channel-item.is-switching {
-  border-color: rgba(56, 189, 248, 0.5);
-  background: rgba(56, 189, 248, 0.1);
+  border-color: rgba(200, 147, 60, 0.5);
+  background: rgba(200, 147, 60, 0.1);
 }
 
 /* 频道垂直滚动列表 */
@@ -2732,15 +2865,15 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 10px;
   padding: 40px 16px;
-  color: #94a3b8;
+  color: #9aa0a8;
   font-size: 13px;
 }
 
 .cyber-spinner-mini {
   width: 24px;
   height: 24px;
-  border: 2px solid rgba(99, 102, 241, 0.2);
-  border-top-color: #6366f1;
+  border: 2px solid rgba(200, 147, 60, 0.2);
+  border-top-color: #c8933c;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -2755,6 +2888,9 @@ onBeforeUnmount(() => {
   cursor: pointer;
   transition: all 0.2s;
   gap: 10px;
+  /* 跳过屏幕外频道的布局与绘制，长频道列表滚动更顺滑 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 }
 
 .iptv-channel-item:hover {
@@ -2763,20 +2899,20 @@ onBeforeUnmount(() => {
 }
 
 .iptv-channel-item.is-active {
-  background: rgba(99, 102, 241, 0.18);
-  border-color: rgba(99, 102, 241, 0.5);
-  box-shadow: 0 2px 10px rgba(99, 102, 241, 0.15);
+  background: rgba(200, 147, 60, 0.18);
+  border-color: rgba(200, 147, 60, 0.5);
+  box-shadow: 0 2px 10px rgba(200, 147, 60, 0.15);
 }
 
 .iptv-item-index {
   font-size: 12px;
   font-weight: 700;
-  color: #64748b;
+  color: #6e747c;
   min-width: 22px;
 }
 
 .iptv-channel-item.is-active .iptv-item-index {
-  color: #818cf8;
+  color: #d6a54c;
 }
 
 .iptv-item-logo {
@@ -2813,7 +2949,7 @@ onBeforeUnmount(() => {
 .iptv-item-name {
   font-size: 13.5px;
   font-weight: 600;
-  color: #e2e8f0;
+  color: #e6e9f0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2829,11 +2965,11 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  color: #64748b;
+  color: #6e747c;
 }
 
 .iptv-sub-cat {
-  color: #94a3b8;
+  color: #9aa0a8;
 }
 
 .iptv-sub-intro {
@@ -2855,7 +2991,7 @@ onBeforeUnmount(() => {
   padding: 1px 5px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.08);
-  color: #cbd5e1;
+  color: #c3c8d0;
   font-weight: 600;
 }
 
@@ -2923,23 +3059,23 @@ onBeforeUnmount(() => {
 
 /* TV 遥控器与键盘焦点高亮外发光 */
 .iptv-channel-item.is-tv-focused {
-  outline: 3px solid #38bdf8 !important;
-  box-shadow: 0 0 20px rgba(56, 189, 248, 0.6) !important;
-  background: rgba(56, 189, 248, 0.15) !important;
+  outline: 3px solid #c8933c !important;
+  box-shadow: 0 0 20px rgba(200, 147, 60, 0.6) !important;
+  background: rgba(200, 147, 60, 0.15) !important;
   transform: translateX(4px);
 }
 
 .iptv-cat-pill.is-tv-focused {
-  outline: 2px solid #38bdf8 !important;
-  box-shadow: 0 0 15px rgba(56, 189, 248, 0.5) !important;
+  outline: 2px solid #c8933c !important;
+  box-shadow: 0 0 15px rgba(200, 147, 60, 0.5) !important;
   color: #fff !important;
 }
 
 .video-card.is-tv-focused {
-  outline: 4px solid #38bdf8 !important;
-  box-shadow: 0 0 35px rgba(56, 189, 248, 0.75), 0 16px 40px rgba(0, 0, 0, 0.85) !important;
+  outline: 4px solid #c8933c !important;
+  box-shadow: 0 0 35px rgba(200, 147, 60, 0.75), 0 16px 40px rgba(0, 0, 0, 0.85) !important;
   transform: scale(1.06) translateY(-8px) !important;
-  border-color: rgba(56, 189, 248, 0.9) !important;
+  border-color: rgba(200, 147, 60, 0.9) !important;
   z-index: 20;
 }
 
@@ -2950,7 +3086,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(20, 20, 20, 0.5);
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   flex-wrap: wrap;
 }
@@ -2990,9 +3126,9 @@ onBeforeUnmount(() => {
 
 .iptv-cat-tag {
   font-size: 11px;
-  background: rgba(99, 102, 241, 0.15);
-  border: 1px solid rgba(99, 102, 241, 0.3);
-  color: #a5b4fc;
+  background: rgba(200, 147, 60, 0.15);
+  border: 1px solid rgba(200, 147, 60, 0.3);
+  color: #e0bc7a;
   padding: 2px 8px;
   border-radius: 4px;
 }
@@ -3000,14 +3136,14 @@ onBeforeUnmount(() => {
 .iptv-codec-tag {
   font-size: 11px;
   background: rgba(255, 255, 255, 0.08);
-  color: #94a3b8;
+  color: #9aa0a8;
   padding: 2px 6px;
   border-radius: 4px;
 }
 
 .iptv-current-desc {
   font-size: 13px;
-  color: #94a3b8;
+  color: #9aa0a8;
   margin: 0;
 }
 
@@ -3025,7 +3161,7 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   font-size: 13px;
   font-weight: 600;
-  color: #cbd5e1;
+  color: #c3c8d0;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
   cursor: pointer;
@@ -3033,8 +3169,8 @@ onBeforeUnmount(() => {
 }
 
 .iptv-action-btn:hover {
-  background: rgba(99, 102, 241, 0.25);
-  border-color: rgba(99, 102, 241, 0.5);
+  background: rgba(200, 147, 60, 0.25);
+  border-color: rgba(200, 147, 60, 0.5);
   color: #fff;
 }
 
@@ -3047,7 +3183,7 @@ onBeforeUnmount(() => {
   min-height: 460px;
   border-radius: var(--radius-lg);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(18, 24, 38, 0.6);
+  background: rgba(26, 27, 29, 0.6);
   text-align: center;
   padding: 40px;
 }
@@ -3068,13 +3204,13 @@ onBeforeUnmount(() => {
 .iptv-standby-content h2 {
   font-size: 20px;
   font-weight: 700;
-  color: #f1f5f9;
+  color: #eef0f4;
   margin: 0;
 }
 
 .iptv-standby-content p {
   font-size: 14px;
-  color: #64748b;
+  color: #6e747c;
   margin: 0;
   line-height: 1.5;
 }
@@ -3085,17 +3221,18 @@ onBeforeUnmount(() => {
   border-radius: 24px;
   font-size: 14px;
   font-weight: 600;
-  color: #fff;
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #141414;
+  background: #c8933c;
   border: none;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.4);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   transition: all 0.2s;
 }
 
 .iptv-play-first-btn:hover {
   transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.5);
+  background: #d6a54c;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
 }
 
 .live-dot-mini {
@@ -3153,7 +3290,7 @@ onBeforeUnmount(() => {
   left: 50%;
   transform: translateX(-50%);
   z-index: 99999;
-  background: rgba(15, 23, 42, 0.94);
+  background: rgba(20, 20, 20, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   padding: 10px 22px;
@@ -3161,7 +3298,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #f8fafc;
+  color: #ffffff;
   font-size: 13.5px;
   pointer-events: none;
   backdrop-filter: blur(16px);

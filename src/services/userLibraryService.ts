@@ -1,4 +1,5 @@
-import { VideoDetail } from '../types/video';
+import type { VideoDetail } from '../types/video';
+import { formatDate, formatTime } from '../utils/time';
 
 export interface WatchHistoryItem {
   videoId: string;
@@ -23,23 +24,68 @@ export interface FavoriteItem {
 
 const FAVORITES_KEY = 'NEXUS_FAVORITES_LIST';
 const HISTORY_KEY = 'NEXUS_WATCH_HISTORY_LIST';
+const MAX_HISTORY = 100;
+
+// 内存缓存：避免每次 timeupdate 都重新 JSON.parse 整个列表
+let favoritesCache: FavoriteItem[] | null = null;
+let historyCache: WatchHistoryItem[] | null = null;
+
+function readJson<T>(key: string, fallback: T): T {
+  if (typeof localStorage === 'undefined') return fallback;
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch (e) {
+    console.warn(`读取本地数据失败 (${key}):`, e);
+    return fallback;
+  }
+}
+
+function writeJson(key: string, value: unknown): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (e) {
+    console.warn(`写入本地数据失败 (${key}):`, e);
+    return false;
+  }
+}
+
+/**
+ * 追番只需要展示与重新检索所需的元信息，不必保存完整剧集列表，
+ * 避免大剧集撑爆 localStorage 配额。
+ */
+function toFavoriteVideo(video: VideoDetail): VideoDetail {
+  return {
+    id: video.id,
+    title: video.title,
+    cover: video.cover,
+    type: video.type,
+    year: video.year,
+    area: video.area,
+    actor: video.actor,
+    director: video.director,
+    desc: video.desc,
+    remarks: video.remarks,
+    updateTime: video.updateTime,
+    lines: [],
+  };
+}
 
 export class UserLibraryService {
   // --- 追番 (收藏) 管理 ---
 
   static getFavorites(): FavoriteItem[] {
-    try {
-      const raw = localStorage.getItem(FAVORITES_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch (e) {
-      console.warn('获取追番列表失败:', e);
-      return [];
+    if (favoritesCache === null) {
+      const parsed = readJson<FavoriteItem[]>(FAVORITES_KEY, []);
+      favoritesCache = Array.isArray(parsed) ? parsed : [];
     }
+    return favoritesCache;
   }
 
   static isFavorite(videoId: string): boolean {
-    const list = this.getFavorites();
-    return list.some(item => item.video.id === videoId);
+    return this.getFavorites().some(item => item.video.id === videoId);
   }
 
   static toggleFavorite(video: VideoDetail): boolean {
@@ -52,44 +98,42 @@ export class UserLibraryService {
       isAdded = false;
     } else {
       list.unshift({
-        video,
+        video: toFavoriteVideo(video),
         addedAt: Date.now(),
       });
       isAdded = true;
     }
 
-    try {
-      localStorage.setItem(FAVORITES_KEY, JSON.stringify(list));
-    } catch (e) {
-      console.warn('保存追番状态失败:', e);
+    if (!writeJson(FAVORITES_KEY, list)) {
+      // 配额不足时丢弃一半最旧收藏后重试一次
+      list.splice(Math.max(1, Math.ceil(list.length / 2)));
+      writeJson(FAVORITES_KEY, list);
     }
     return isAdded;
   }
 
   static removeFavorite(videoId: string): void {
     const list = this.getFavorites().filter(item => item.video.id !== videoId);
-    localStorage.setItem(FAVORITES_KEY, JSON.stringify(list));
+    favoritesCache = list;
+    writeJson(FAVORITES_KEY, list);
   }
 
   // --- 观看记录 管理 ---
 
   static getHistory(): WatchHistoryItem[] {
-    try {
-      const raw = localStorage.getItem(HISTORY_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch (e) {
-      console.warn('获取历史记录失败:', e);
-      return [];
+    if (historyCache === null) {
+      const parsed = readJson<WatchHistoryItem[]>(HISTORY_KEY, []);
+      historyCache = Array.isArray(parsed) ? parsed : [];
     }
+    return historyCache;
   }
 
   static saveWatchHistory(item: Omit<WatchHistoryItem, 'updatedAt'>): void {
     if (!item.videoId || !item.epUrl) return;
     const history = this.getHistory();
-    
-    // 寻找是否已有该视频的历史记录
+
+    // 同一影片只保留最近一条记录
     const existingIdx = history.findIndex(h => h.videoId === item.videoId);
-    
     const record: WatchHistoryItem = {
       ...item,
       updatedAt: Date.now(),
@@ -98,19 +142,16 @@ export class UserLibraryService {
     if (existingIdx !== -1) {
       history.splice(existingIdx, 1);
     }
-
-    // 插入最前面
     history.unshift(record);
 
-    // 最多只保留 100 条记录
-    if (history.length > 100) {
-      history.pop();
+    if (history.length > MAX_HISTORY) {
+      history.length = MAX_HISTORY;
     }
 
-    try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
-    } catch (e) {
-      console.warn('保存观看历史失败:', e);
+    if (!writeJson(HISTORY_KEY, history)) {
+      // 配额不足时保留最近 30 条重试
+      history.length = Math.min(history.length, 30);
+      writeJson(HISTORY_KEY, history);
     }
   }
 
@@ -123,34 +164,26 @@ export class UserLibraryService {
   }
 
   static removeHistoryItem(videoId: string): void {
-    const history = this.getHistory().filter(h => h.videoId !== videoId);
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    historyCache = this.getHistory().filter(h => h.videoId !== videoId);
+    writeJson(HISTORY_KEY, historyCache);
   }
 
   static clearHistory(): void {
-    localStorage.removeItem(HISTORY_KEY);
+    historyCache = [];
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.removeItem(HISTORY_KEY);
+      } catch (e) {}
+    }
   }
 
   // 格式化秒数为 mm:ss 或 hh:mm:ss
   static formatTime(seconds: number): string {
-    if (!seconds || isNaN(seconds) || seconds <= 0) return '00:00';
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = Math.floor(seconds % 60);
-    if (h > 0) {
-      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-    }
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    return formatTime(seconds);
   }
 
   // 格式化时间戳为相对时间或年月日
   static formatDate(timestamp: number): string {
-    const now = Date.now();
-    const diff = now - timestamp;
-    if (diff < 60000) return '刚刚';
-    if (diff < 3600000) return `${Math.floor(diff / 60000)}分钟前`;
-    if (diff < 86400000) return `${Math.floor(diff / 3600000)}小时前`;
-    const date = new Date(timestamp);
-    return `${date.getMonth() + 1}-${date.getDate()} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+    return formatDate(timestamp);
   }
 }

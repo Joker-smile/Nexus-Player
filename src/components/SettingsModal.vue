@@ -115,13 +115,13 @@ const saveSettings = () => {
 .modal-header h2 {
   margin: 0;
   font-size: 1.5rem;
-  color: var(--text-primary);
+  color: var(--text-main);
 }
 
 .close-btn {
   background: none;
   border: none;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: 1.5rem;
   cursor: pointer;
   transition: color 0.2s;
@@ -250,7 +250,7 @@ const saveSettings = () => {
 
 .save-btn {
   background: var(--accent-gradient);
-  color: #fff;
+  color: #141414;
 }
 .save-btn:hover {
   opacity: 0.9;

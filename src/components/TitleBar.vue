@@ -58,11 +58,11 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 
-const isElectron = ref(typeof window !== 'undefined' && Boolean((window as any).electronAPI));
+const isElectron = ref(typeof window !== 'undefined' && Boolean(window.electronAPI));
 const isMaximized = ref(false);
 const isAlwaysOnTop = ref(false);
 
-const api = (window as any).electronAPI;
+const api = window.electronAPI;
 
 onMounted(async () => {
   if (api) {
@@ -99,7 +99,7 @@ const toggleAlwaysOnTop = async () => {
 <style scoped>
 .titlebar-container {
   height: 38px;
-  background: rgba(11, 15, 25, 0.95);
+  background: rgba(20, 20, 20, 0.95);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   align-items: center;
@@ -131,16 +131,16 @@ const toggleAlwaysOnTop = async () => {
 .brand-title {
   font-size: 13px;
   font-weight: 700;
-  color: #f1f5f9;
+  color: #eef0f4;
   letter-spacing: 0.2px;
 }
 
 .brand-badge {
   font-size: 9px;
   font-weight: 700;
-  color: #818cf8;
-  background: rgba(99, 102, 241, 0.18);
-  border: 1px solid rgba(99, 102, 241, 0.3);
+  color: #d6a54c;
+  background: rgba(200, 147, 60, 0.18);
+  border: 1px solid rgba(200, 147, 60, 0.3);
   padding: 1px 6px;
   border-radius: 4px;
   text-transform: uppercase;
@@ -158,7 +158,7 @@ const toggleAlwaysOnTop = async () => {
   height: 100%;
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: #9aa0a8;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -169,12 +169,12 @@ const toggleAlwaysOnTop = async () => {
 
 .control-btn:hover {
   background: rgba(255, 255, 255, 0.08);
-  color: #f8fafc;
+  color: #ffffff;
 }
 
 .pin-btn.active {
-  color: #818cf8;
-  background: rgba(99, 102, 241, 0.2);
+  color: #d6a54c;
+  background: rgba(200, 147, 60, 0.2);
 }
 
 .close-btn:hover {

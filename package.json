@@ -1,13 +1,17 @@
 {
   "name": "pc-video-player",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Modern PC Video Player Client based on Electron, Vue 3, and ArtPlayer",
   "author": "Nexus Team <nexus@example.com>",
   "main": "electron/main.js",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:check": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest",
+    "test:run": "vitest run",
     "electron:dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
     "build:win": "node -e \"try{require('child_process').execSync('taskkill /F /IM NexusPlayer.exe /T 2>nul')}catch(e){}\" && vite build && electron-builder --win portable dir",
     "build:mac": "vite build && electron-builder --mac zip dmg dir",
@@ -18,6 +22,8 @@
   "build": {
     "appId": "com.nexus.player",
     "productName": "NexusPlayer",
+    "compression": "maximum",
+    "afterPack": "./scripts/afterPack.js",
     "directories": {
       "output": "release"
     },
@@ -81,20 +87,20 @@
   "dependencies": {
     "@capacitor/android": "^8.5.0",
     "@capacitor/app": "^8.1.1",
-    "@capacitor/cli": "^8.5.0",
     "@capacitor/core": "^8.5.0",
     "artplayer": "^5.1.6",
     "hls.js": "^1.7.3",
-    "lucide-vue-next": "^0.344.0",
     "vue": "^3.4.21"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.5.0",
     "@vitejs/plugin-vue": "^5.0.4",
     "concurrently": "^8.2.2",
     "electron": "^29.1.5",
     "electron-builder": "^24.13.3",
     "typescript": "^5.2.2",
     "vite": "^5.1.6",
+    "vitest": "^2.1.9",
     "vue-tsc": "^2.0.6",
     "wait-on": "^7.2.0"
   }

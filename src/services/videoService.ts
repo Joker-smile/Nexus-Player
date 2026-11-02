@@ -1,38 +1,70 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
-import { VideoDetail, VideoEpisode, VideoSourceLine } from '../types/video';
-import { SettingsService } from './settingsService';
+import type { VideoDetail } from '../types/video';
+import { SettingsService, type VideoSource } from './settingsService';
+import { dedupeVideos, mergeVideoLists, parsePlayLines } from '../utils/video';
+import { normalizeTitle } from '../utils/text';
+
+const LATEST_CACHE_KEY = 'NEXUS_LATEST_CACHE_V2';
+const LATEST_CACHE_TTL = 10 * 60 * 1000; // 10 分钟
+const MULTI_LINE_TTL = 5 * 60 * 1000; // 5 分钟
+
+interface LatestCachePayload {
+  savedAt: number;
+  signature: string;
+  data: VideoDetail[];
+}
+
+interface MultiLineCacheItem {
+  data: VideoDetail;
+  expiresAt: number;
+}
 
 /**
  * pc_player 核心服务类 (动态读取用户配置的视频源服务)
  */
 export class VideoService {
+  private static latestCache: LatestCachePayload | null = null;
+  private static multiLineCache = new Map<string, MultiLineCacheItem>();
+  private static multiLineInflight = new Map<string, Promise<VideoDetail>>();
 
   /**
-   * 1. 最近更新视频列表接口 (Web 端全网最新实时更新)
-   * @param page 页码 (每页获取最新 40 条数据)
+   * 1. 最近更新视频列表接口
+   * @param page 页码
+   * @param forceRefresh 跳过缓存强制刷新
    */
-  static async getLatestUpdates(page: number = 1): Promise<VideoDetail[]> {
-    const p1 = String(page);
+  static async getLatestUpdates(page: number = 1, forceRefresh: boolean = false): Promise<VideoDetail[]> {
     const activeSources = SettingsService.getActiveSources();
-    
+
     if (activeSources.length === 0) {
       console.warn('没有配置任何启用的视频源');
       return [];
     }
 
+    if (page === 1 && !forceRefresh) {
+      const cached = this.getCachedLatestUpdates();
+      if (cached.length > 0) return cached;
+    }
+
     try {
+      // 并发请求所有源，使用最快返回的非空结果，降低首屏等待
+      const tasks = activeSources.map(async source => {
+        const list = await this.fetchMacCmsApi(source, { ac: 'detail', h: '24', pg: String(page) });
+        if (list.length === 0) throw new Error('empty');
+        return list;
+      });
+
       let results: VideoDetail[] = [];
-      
-      // 遍历启用的节点，直到有数据返回（相当于优雅降级）
-      for (const source of activeSources) {
-        const data = await this.fetchMacCmsApi(source, { ac: 'detail', h: '24', pg: p1 });
-        if (data && data.length > 0) {
-          results = [...data];
-          break; // 只要有一个节点成功返回了数据，就跳出
-        }
+      try {
+        results = await Promise.any(tasks);
+      } catch {
+        results = [];
       }
 
-      return this.deduplicateVideos(results);
+      const deduped = dedupeVideos(results);
+      if (page === 1 && deduped.length > 0) {
+        this.saveLatestCache(deduped);
+      }
+      return deduped;
     } catch (err) {
       console.error('[Web视频源] 获取最近更新失败:', err);
       return [];
@@ -40,9 +72,42 @@ export class VideoService {
   }
 
   /**
+   * 同步读取最近更新缓存，用于首屏秒开（stale-while-revalidate）。
+   */
+  static getCachedLatestUpdates(): VideoDetail[] {
+    const signature = this.getSourcesSignature();
+    if (
+      this.latestCache &&
+      Date.now() - this.latestCache.savedAt < LATEST_CACHE_TTL &&
+      this.latestCache.signature === signature
+    ) {
+      return this.latestCache.data;
+    }
+
+    if (typeof localStorage === 'undefined') return [];
+
+    try {
+      const raw = localStorage.getItem(LATEST_CACHE_KEY);
+      if (!raw) return [];
+      const parsed: LatestCachePayload = JSON.parse(raw);
+      if (
+        parsed &&
+        Array.isArray(parsed.data) &&
+        parsed.data.length > 0 &&
+        parsed.signature === signature &&
+        Date.now() - parsed.savedAt < LATEST_CACHE_TTL
+      ) {
+        this.latestCache = parsed;
+        return parsed.data;
+      }
+    } catch (e) {
+      console.warn('[Web视频源] 读取首屏缓存失败:', e);
+    }
+    return [];
+  }
+
+  /**
    * 2. 搜索视频功能接口 (Web 端全网并发搜索)
-   * @param keyword 搜索关键词
-   * @param page 页码
    */
   static async searchVideos(keyword: string, page: number = 1): Promise<VideoDetail[]> {
     const query = keyword.trim();
@@ -55,12 +120,13 @@ export class VideoService {
 
     try {
       const params = { ac: 'detail', wd: query, pg: String(page) };
-      
-      // 全量并发搜索所有已启用的节点
       const promises = activeSources.map(source => this.fetchMacCmsApi(source, params));
       const resultsArrays = await Promise.all(promises);
+      const merged = mergeVideoLists(...resultsArrays);
 
-      return this.mergeAndDeduplicateResults(...resultsArrays);
+      // 搜索结果已经聚合了所有源的线路，写入缓存供选片时直接复用
+      merged.forEach(item => this.setMultiLineCache(item));
+      return merged;
     } catch (err) {
       console.error('[Web视频源] 搜索视频失败:', err);
       return [];
@@ -68,77 +134,113 @@ export class VideoService {
   }
 
   /**
-   * 确保选中的视频拥有多线路备份 (如果单线路，自动并发拉取备用节点补全)
+   * 确保选中的视频拥有多线路备份（带 5 分钟缓存与并发去重）
    */
   static async ensureMultiLineVideo(video: VideoDetail): Promise<VideoDetail> {
-    if (!video) {
+    if (!video) return video;
+
+    const key = normalizeTitle(video.title);
+
+    // 搜索结果 / 之前的补全结果直接复用
+    const cached = this.multiLineCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+
+    // 已经有多条线路时无需再次全网搜索
+    if (video.lines && video.lines.length >= 2) {
+      this.setMultiLineCache(video);
       return video;
     }
 
-    const activeSources = SettingsService.getActiveSources();
-    if (activeSources.length === 0) return video;
+    const inflight = this.multiLineInflight.get(key);
+    if (inflight) return inflight;
 
-    try {
-      const params = { ac: 'detail', wd: video.title.trim() };
-      const promises = activeSources.map(source => this.fetchMacCmsApi(source, params));
-      const resultsArrays = await Promise.all(promises);
+    const task = (async () => {
+      const activeSources = SettingsService.getActiveSources();
+      if (activeSources.length === 0) return video;
 
-      const merged = this.mergeAndDeduplicateResults([video], ...resultsArrays);
-      return merged.length > 0 ? merged[0] : video;
-    } catch (e) {
-      return video;
+      try {
+        const params = { ac: 'detail', wd: video.title.trim() };
+        const promises = activeSources.map(source => this.fetchMacCmsApi(source, params));
+        const resultsArrays = await Promise.all(promises);
+        const merged = mergeVideoLists([video], ...resultsArrays);
+        const result = merged.length > 0 ? merged[0] : video;
+        this.setMultiLineCache(result);
+        return result;
+      } catch (e) {
+        return video;
+      } finally {
+        this.multiLineInflight.delete(key);
+      }
+    })();
+
+    this.multiLineInflight.set(key, task);
+    return task;
+  }
+
+  /**
+   * 清空内存与本地缓存（视频源配置变更时调用）
+   */
+  static clearCache(): void {
+    this.latestCache = null;
+    this.multiLineCache.clear();
+    this.multiLineInflight.clear();
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.removeItem(LATEST_CACHE_KEY);
+      } catch (e) {}
     }
   }
 
   /**
-   * 聚合多源路线去重 (修复了历史记录 Dummy 对象合并问题)
+   * 预加载最近更新（保留原有对外接口）
    */
-  private static mergeAndDeduplicateResults(...lists: VideoDetail[][]): VideoDetail[] {
-    const map = new Map<string, VideoDetail>();
+  static async getPreloadedUpdates(): Promise<VideoDetail[]> {
+    try {
+      return await this.getLatestUpdates(1);
+    } catch (err) {
+      console.error('[Web视频源] 预加载失败:', err);
+      return [];
+    }
+  }
 
-    lists.flat().forEach(item => {
-      if (!item || !item.title) return;
-      const cleanTitle = item.title.trim();
-      
-      if (!map.has(cleanTitle)) {
-        // 深拷贝防止污染原始对象
-        map.set(cleanTitle, { ...item, lines: [...item.lines] });
-      } else {
-        const existing = map.get(cleanTitle)!;
-        
-        // 如果现有对象是历史记录构造的 dummy 对象，或者信息缺失，用新数据补全
-        if (!existing.desc || existing.desc === '从观看历史中恢复播放' || existing.desc === '暂无详细简介') {
-          existing.desc = item.desc || existing.desc;
-          existing.year = item.year || existing.year;
-          existing.area = item.area || existing.area;
-          existing.actor = item.actor || existing.actor;
-          existing.director = item.director || existing.director;
-          existing.cover = item.cover || existing.cover;
-          existing.remarks = item.remarks || existing.remarks;
-        }
+  private static getSourcesSignature(): string {
+    return SettingsService.getActiveSources()
+      .map(source => source.url)
+      .sort()
+      .join('|');
+  }
 
-        item.lines.forEach(newLine => {
-          const existingLineIdx = existing.lines.findIndex(l => l.sourceName === newLine.sourceName);
-          if (existingLineIdx === -1) {
-            existing.lines.push(newLine);
-          } else {
-            // 如果同名线路新数据包含更多集数（如更新了），或者旧数据是 dummy 单集，强制覆盖最新剧集列表
-            if (newLine.episodes.length > existing.lines[existingLineIdx].episodes.length) {
-              existing.lines[existingLineIdx] = newLine;
-            }
-          }
-        });
-      }
+  private static saveLatestCache(data: VideoDetail[]): void {
+    this.latestCache = {
+      savedAt: Date.now(),
+      signature: this.getSourcesSignature(),
+      data,
+    };
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(LATEST_CACHE_KEY, JSON.stringify(this.latestCache));
+    } catch (e) {
+      // 缓存写入失败不影响主流程
+    }
+  }
+
+  private static setMultiLineCache(video: VideoDetail): void {
+    const key = normalizeTitle(video.title);
+    if (!key) return;
+    this.multiLineCache.set(key, {
+      data: video,
+      expiresAt: Date.now() + MULTI_LINE_TTL,
     });
-
-    return Array.from(map.values());
   }
 
   /**
    * HTTP 请求解析 MacCMS 格式视频源
    */
-  private static async fetchMacCmsApi(source: any, queryParams: Record<string, string>): Promise<VideoDetail[]> {
+  private static async fetchMacCmsApi(source: VideoSource, queryParams: Record<string, string>): Promise<VideoDetail[]> {
     const endpoint = source.url;
+    if (!endpoint) return [];
     const queryString = new URLSearchParams(queryParams).toString();
     const fullUrl = `${endpoint}?${queryString}`;
 
@@ -152,7 +254,7 @@ export class VideoService {
             url: fullUrl,
             headers: { 'Accept': 'application/json' }
           });
-          
+
           if (typeof response.data === 'string') {
             const text = response.data;
             if (text && text.includes('{')) {
@@ -160,8 +262,7 @@ export class VideoService {
               data = JSON.parse(cleanJsonStr);
             }
           } else if (typeof response.data === 'object' && response.data !== null) {
-            // 如果已经被底层的 Capacitor 自动解析为对象，直接使用！
-            // 坚决不能再使用 JSON.stringify 转回字符串，这是导致手机卡顿的元凶！
+            // Capacitor 已自动解析为对象，直接使用，避免重复序列化
             data = response.data;
           }
         } catch (e) {
@@ -171,20 +272,18 @@ export class VideoService {
 
       // 如果原生未响应或处于 Web / Electron 环境，使用标准 fetch 降级
       if (!data) {
-        const isDev = Boolean((import.meta as any).env?.DEV);
-        const isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+        const isDev = Boolean(import.meta.env.DEV);
+        const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI);
         let fetchUrl = fullUrl;
-        
-        // 在网页开发模式下，利用 Vite 配置的 universal proxy 彻底解决任意域名的跨域问题
+
+        // 网页开发模式下，利用 Vite 配置的 universal proxy 解决跨域
         if (isDev && !isElectron) {
           fetchUrl = `/api/proxy?url=${encodeURIComponent(fullUrl)}`;
         }
 
         const res = await fetch(fetchUrl, {
           method: 'GET',
-          headers: { 
-            'Accept': 'application/json'
-          },
+          headers: { 'Accept': 'application/json' },
         });
         if (res.ok) {
           const text = await res.text();
@@ -206,26 +305,12 @@ export class VideoService {
   }
 
   /**
-   * 预加载前 3 页最近更新 (并发拉取前 3 页数据)
-   */
-  static async getPreloadedUpdates(): Promise<VideoDetail[]> {
-    try {
-      // 改为仅请求当前页，大大降低接口并发压力
-      const p1 = await this.getLatestUpdates(1);
-      return this.deduplicateVideos(p1);
-    } catch (err) {
-      console.error('[Web视频源] 预加载失败:', err);
-      return [];
-    }
-  }
-
-  /**
    * 格式化视频数据模型 (包含更新时间与最新剧集集数)
    */
-  private static formatNativeAppItem(item: any, source?: any): VideoDetail {
+  private static formatNativeAppItem(item: any, source?: VideoSource): VideoDetail {
     const rawPlayUrl = item.vod_play_url || '';
     const rawFromStr = item.vod_play_from || '极速专线';
-    const lines = this.parseAppPlayLines(rawPlayUrl, rawFromStr, source?.parserUrl);
+    const lines = parsePlayLines(rawPlayUrl, rawFromStr, source?.parserUrl);
 
     let timeStr = item.vod_time || '';
     if (timeStr && timeStr.length >= 16) {
@@ -253,96 +338,5 @@ export class VideoService {
       updateTime: timeStr,
       lines: lines,
     };
-  }
-
-  /**
-   * 解析 Web 专用多线路与剧集 m3u8 链接 (动态格式化专线名称与编号)
-   */
-  private static parseAppPlayLines(playUrl: string, fromStr: string, parserUrl?: string): VideoSourceLine[] {
-    if (!playUrl) return [];
-
-    const lineSources = fromStr.split('$$$');
-    const lineUrls = playUrl.split('$$$');
-    const result: VideoSourceLine[] = [];
-
-    const sourceNameMap: Record<string, string> = {
-      'lzm3u8': '量子专线',
-      'liangzi': '量子专线',
-      'gsm3u8': '光速专线',
-      'gsyun': '光速专线',
-      'ffm3u8': '非凡专线',
-      'feifan': '非凡专线',
-      'bfm3u8': '暴风专线',
-      'hnm3u8': '红牛专线',
-      'kuaikua': '快快专线',
-      'wjm3u8': '无尽专线',
-      'snm3u8': '索尼专线',
-      'zuidam3u8': '最大专线',
-    };
-
-    const countMap: Record<string, number> = {};
-
-    lineUrls.forEach((urlGroup, idx) => {
-      const rawName = (lineSources[idx] || `线路${idx + 1}`).trim().toLowerCase();
-      
-      let baseName = '';
-      for (const [key, label] of Object.entries(sourceNameMap)) {
-        if (rawName.includes(key)) {
-          baseName = label;
-          break;
-        }
-      }
-
-      if (!baseName) {
-        if (rawName) {
-          baseName = rawName.toUpperCase().replace(/M3U8/g, '').trim() + '专线';
-        } else {
-          baseName = `极速专线`;
-        }
-      }
-
-      countMap[baseName] = (countMap[baseName] || 0) + 1;
-      const count = countMap[baseName];
-
-      let icon = '💎';
-      if (baseName.includes('光速')) icon = '✨';
-      if (baseName.includes('非凡')) icon = '⚡';
-      if (baseName.includes('暴风')) icon = '🌀';
-      if (baseName.includes('红牛')) icon = '🐂';
-
-      const finalName = `${icon} ${baseName} ${String(count).padStart(2, '0')}`;
-
-      const epList: VideoEpisode[] = [];
-      const rawEps = urlGroup.split('#');
-      rawEps.forEach(epRaw => {
-        const parts = epRaw.split('$');
-        if (parts.length >= 2) {
-          const epName = parts[0].trim();
-          const epUrl = parts[1].trim();
-          if (epUrl.startsWith('http')) {
-            epList.push({ name: epName, url: epUrl });
-          }
-        }
-      });
-
-      if (epList.length > 0) {
-        result.push({ sourceName: finalName, episodes: epList, parserUrl });
-      }
-    });
-
-    return result;
-  }
-
-  /**
-   * 去重辅助函数
-   */
-  private static deduplicateVideos(list: VideoDetail[]): VideoDetail[] {
-    const map = new Map<string, VideoDetail>();
-    list.forEach(item => {
-      if (item.title && !map.has(item.title)) {
-        map.set(item.title, item);
-      }
-    });
-    return Array.from(map.values());
   }
 }
