@@ -131,7 +131,7 @@ cd android
 ./gradlew assembleRelease
 ```
 > 编译完成后，Android 安装包将生成于此路径：
-> `android/app/build/outputs/apk/debug/NexusPlayer-1.0.3-debug.apk`
+> `android/app/build/outputs/apk/debug/NexusPlayer-1.0.3.apk`
 > `android/app/build/outputs/apk/release/NexusPlayer-1.0.3.apk`
 
 ---
@@ -145,7 +145,7 @@ pc_player/
 │       └── build.yml      # GitHub Actions 跨平台 (Win/Mac) 云端自动打包工作流
 ├── android/               # Capacitor 安卓原生工程目录
 │   └── app/build/outputs/apk/debug/
-│       └── NexusPlayer-1.0.3-debug.apk  # 编译打包生成的安卓 APK 安装包
+│       └── NexusPlayer-1.0.3.apk  # 编译打包生成的安卓 APK 安装包
 ├── build/                 # 应用品牌图标资源 (icon.ico / icon.png)
 ├── capacitor.config.json  # Capacitor 安卓 APK 移动端打包配置文件
 ├── electron/              # Electron 主进程与 IPC 层 (main.js / preload.js)

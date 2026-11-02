@@ -98,13 +98,12 @@ jobs:
           cd android
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease
-      - name: Collect APKs
+          ./gradlew assembleRelease
+      - name: Collect APK
         run: |
           VERSION=$(node -p 'require("./package.json").version')
           mkdir -p apks
           cp "android/app/build/outputs/apk/release/NexusPlayer-${VERSION}.apk" "apks/NexusPlayer-${VERSION}.apk"
-          cp "android/app/build/outputs/apk/debug/NexusPlayer-${VERSION}-debug.apk" "apks/NexusPlayer-${VERSION}-debug.apk"
           ls -lh apks
       - uses: actions/upload-artifact@v4
         with:
@@ -137,10 +136,9 @@ jobs:
           VERSION="${{ steps.pkg.outputs.VERSION }}"
           for f in *.apk; do
             [ -e "$f" ] || continue
-            case "$f" in
-              *debug*) mv -f "$f" "NexusPlayer-${VERSION}-debug.apk" ;;
-              *) mv -f "$f" "NexusPlayer-${VERSION}.apk" ;;
-            esac
+            target="NexusPlayer-${VERSION}.apk"
+            # 目标名与当前名相同时跳过，避免 mv 对同一文件报错
+            [ "$f" = "$target" ] || mv -f "$f" "$target"
           done
           ls -lh
 
@@ -161,8 +159,7 @@ jobs:
             |------|------|------|
             | `.exe` | Windows | 单文件绿色版，双击即用 |
             | `.dmg` | macOS | Mac 安装包，首次打开如遇拦截请右键选择"打开" |
-            | `.apk` | Android 正式版 | 手机/平板安装包（R8 压缩优化） |
-            | `*-debug.apk` | Android 调试版 | 便于排错的调试构建 |
+            | `.apk` | Android | 手机/平板安装包（R8 压缩优化） |
 
             ## 🚀 v1.0.3 更新内容
 

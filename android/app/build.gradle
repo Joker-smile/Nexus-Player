@@ -31,12 +31,7 @@ android {
     }
     applicationVariants.all { variant ->
         variant.outputs.all { output ->
-            // release 直接使用最终发布名；debug 加后缀避免与 release 同名（CI 合并产物时会互相覆盖）
-            if (variant.buildType.name == "release") {
-                outputFileName = "NexusPlayer-${variant.versionName}.apk"
-            } else {
-                outputFileName = "NexusPlayer-${variant.versionName}-${variant.buildType.name}.apk"
-            }
+            outputFileName = "NexusPlayer-${variant.versionName}.apk"
         }
     }
 }
