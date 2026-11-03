@@ -230,9 +230,12 @@ function isSafeProxyTarget(rawUrl) {
   }
 }
 
+// 本地代理的 keep-alive 连接池：点播动辄数百个分片，复用连接省去每个分片的 TCP/TLS 握手
+const streamAgentHttp = new http.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 16 });
+const streamAgentHttps = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 16 });
+
 function startLocalStreamProxy() {
-  if (proxyServer) return;
-  proxyServer = http.createServer((req, res) => {
+  if (proxyServer) return;  proxyServer = http.createServer((req, res) => {
     // 跨域全放行，允许本地 Chromium 无阻碍请求
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
@@ -263,12 +266,14 @@ function startLocalStreamProxy() {
       }
 
       const u = new URL(targetUrl);
+      const isHdripHost = /(^|\.)hd\.rip$/i.test(u.hostname);
       const headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-        'Referer': 'https://hd.rip/',
-        'Accept': '*/*'
+        'Accept': '*/*',
+        // 防盗链 CDN 通常要求 Referer 与资源自身同源；hd.rip 直链固定为其站点
+        'Referer': isHdripHost ? 'https://hd.rip/' : `${u.protocol}//${u.host}/`
       };
-      if (hdripSessionCookie) {
+      if (isHdripHost && hdripSessionCookie) {
         headers['Cookie'] = hdripSessionCookie;
       }
 
@@ -279,7 +284,9 @@ function startLocalStreamProxy() {
         path: u.pathname + u.search,
         method: req.method,
         headers,
-        timeout: 15000
+        timeout: 15000,
+        // keep-alive 连接池：点播动辄数百个分片，复用连接省去每个分片的 TCP/TLS 握手
+        agent: u.protocol === 'https:' ? streamAgentHttps : streamAgentHttp
       }, (remoteRes) => {
         const isM3u8 = targetUrl.includes('.m3u8') || (remoteRes.headers['content-type'] && remoteRes.headers['content-type'].includes('mpegurl'));
 
@@ -352,12 +359,17 @@ function startLocalStreamProxy() {
   });
 }
 
-ipcMain.handle('hdrip-proxy-url', (_event, rawUrl) => {
+function buildProxyUrl(rawUrl) {
   if (!rawUrl || !proxyPort) return rawUrl;
   if (rawUrl.includes('127.0.0.1:')) return rawUrl;
   if (!isSafeProxyTarget(rawUrl)) return rawUrl;
   return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(rawUrl)}&token=${proxyToken}`;
-});
+}
+
+// 兼容旧接口（直播直链）
+ipcMain.handle('hdrip-proxy-url', (_event, rawUrl) => buildProxyUrl(rawUrl));
+// 通用视频流代理接口（点播 m3u8/ts 复用同一本地代理，绕开 WebView 直连 CDN 的 RESET/403）
+ipcMain.handle('stream-proxy-url', (_event, rawUrl) => buildProxyUrl(rawUrl));
 
 ipcMain.handle('hdrip-get-stream', async (_event, channelId) => {
   for (let attempt = 1; attempt <= 3; attempt++) {

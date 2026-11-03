@@ -14,5 +14,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   initLiveTv: () => ipcRenderer.invoke('hdrip-init'),
   getLiveChannels: () => ipcRenderer.invoke('hdrip-get-channels'),
   getLiveStream: (channelId) => ipcRenderer.invoke('hdrip-get-stream', channelId),
-  getLiveStreamProxyUrl: (url) => ipcRenderer.invoke('hdrip-proxy-url', url)
+  getLiveStreamProxyUrl: (url) => ipcRenderer.invoke('hdrip-proxy-url', url),
+  getStreamProxyUrl: (url) => ipcRenderer.invoke('stream-proxy-url', url)
 });

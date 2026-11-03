@@ -106,6 +106,27 @@ const liveRetryCount = ref(0);
 const isElectronEnv = typeof window !== 'undefined' && Boolean(window.electronAPI);
 const isDevEnv = Boolean(import.meta.env.DEV);
 
+/**
+ * Electron 桌面端把点播流并入本地 Node 代理（与直播同一条链路）：
+ * 绕开 WebView 直连 CDN 的 ERR_CONNECTION_RESET / 防盗链 403，统一 UA/Referer 与超时控制。
+ */
+const resolveElectronStreamUrl = async (rawUrl: string): Promise<string> => {
+  if (!isElectronEnv) return rawUrl;
+  if (!rawUrl || rawUrl.includes('127.0.0.1:') || rawUrl.includes('localhost:')) return rawUrl;
+  const api = window.electronAPI;
+  if (!api) return rawUrl;
+  try {
+    const proxied = api.getStreamProxyUrl
+      ? await api.getStreamProxyUrl(rawUrl)
+      : api.getLiveStreamProxyUrl
+        ? await api.getLiveStreamProxyUrl(rawUrl)
+        : rawUrl;
+    return proxied || rawUrl;
+  } catch (e) {
+    return rawUrl; // 代理不可用时回退直连
+  }
+};
+
 const handleManualRetry = () => {
   liveRetryCount.value = 0;
   errorMessage.value = '正在重新拉取最新直链...';
@@ -115,6 +136,15 @@ const handleManualRetry = () => {
 let instance: Artplayer | null = null;
 let hlsInstance: Hls | null = null;
 let timeoutTimer: any = null;
+let stallTimer: any = null;
+let stallRecoverCount = 0;
+
+const clearStallTimer = () => {
+  if (stallTimer) {
+    clearTimeout(stallTimer);
+    stallTimer = null;
+  }
+};
 
 const qualityClass = computed(() => {
   if (realHeight.value >= 1080) return 'badge-fhd';
@@ -150,6 +180,8 @@ const destroyPlayer = () => {
     clearTimeout(timeoutTimer);
     timeoutTimer = null;
   }
+  clearStallTimer();
+  stallRecoverCount = 0;
 
   // 1. 彻底停用并销毁 HLS 解码器与 TS 切片加载器
   if (hlsInstance) {
@@ -214,6 +246,8 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
 
   const onPlaying = () => {
     if (timeoutTimer) clearTimeout(timeoutTimer);
+    clearStallTimer();
+    stallRecoverCount = 0;
     errorMessage.value = '';
     if (video.videoHeight > 0) {
       realHeight.value = video.videoHeight;
@@ -222,6 +256,26 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
   };
   video.removeEventListener('playing', onPlaying);
   video.addEventListener('playing', onPlaying);
+
+  // 播放中卡顿看门狗：缓冲停滞超 15s 先让 Hls.js 自救重连，反复停滞才切备用线路
+  const onWaiting = () => {
+    if (props.isLive) return; // 直播已有 refreshLiveStream 机制
+    clearStallTimer();
+    stallTimer = setTimeout(() => {
+      stallRecoverCount++;
+      if (stallRecoverCount <= 2) {
+        console.warn('[StallWatchdog] 缓冲停滞，尝试恢复 HLS 加载');
+        try {
+          hlsInstance?.startLoad();
+        } catch (e) {}
+      } else {
+        errorMessage.value = '当前线路网络持续不佳，正在切换备用线路...';
+        emit('autoSwitchLine');
+      }
+    }, 15000);
+  };
+  video.removeEventListener('waiting', onWaiting);
+  video.addEventListener('waiting', onWaiting);
 
   // 检测纯音频无画面情况 (部分 HEVC 频道设备无硬件解码)
   if (props.isLive) {
@@ -247,7 +301,7 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
     const isMobileDevice = Capacitor.isNativePlatform() ||
       (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
 
-    // 精细化调校 Hls.js：主线程解复用、稳定缓冲防 404
+    // 精细化调校 Hls.js：稳定缓冲防 404；弱网加大重试退避，避免轻微抖动直接 fatal 触发切线
     hlsInstance = new Hls({
       enableWorker: !isMobileDevice,
       lowLatencyMode: false, // IPTV 为标准切片流，关闭低延迟以获得最平滑缓冲
@@ -263,12 +317,19 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
       nudgeMaxRetry: 10,
       nudgeOffset: 0.2,
       maxAudioFramesDrift: 1,
-      manifestLoadingTimeOut: 12000,
-      manifestLoadingMaxRetry: 2,
-      manifestLoadingRetryDelay: 500,
-      fragLoadingTimeOut: 20000,
-      fragLoadingMaxRetry: 2,
-      fragLoadingRetryDelay: 500,
+      // --- 弱网容错：更多重试次数 + 退避延迟 ---
+      manifestLoadingTimeOut: 15000,
+      manifestLoadingMaxRetry: 4,
+      manifestLoadingRetryDelay: 800,
+      levelLoadingTimeOut: 15000,
+      levelLoadingMaxRetry: 4,
+      levelLoadingRetryDelay: 800,
+      fragLoadingTimeOut: isMobileDevice ? 25000 : 30000,
+      fragLoadingMaxRetry: 6,
+      fragLoadingRetryDelay: 1000,
+      // --- 自动码率（ABR）：弱网从低档快速起播，带宽充足自动升档 ---
+      abrEwmaDefaultEstimate: 1000000, // 初始带宽估计 1Mbps，不再默认抢占最高码率
+      abrBandWidthUpFactor: 0.8,
       xhrSetup: function (xhr: XMLHttpRequest, reqUrl: string) {
         let targetUrl = reqUrl;
         if (targetUrl.startsWith('https://') && /:\d+/.test(targetUrl) && !targetUrl.includes(':443')) {
@@ -332,19 +393,30 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
       }
     }
 
-    // 挂载 HLS 媒体流
-    hlsInstance.loadSource(finalUrl);
-    hlsInstance.attachMedia(video);
+    // 挂载 HLS 媒体流（Electron 桌面端点播并入本地代理链路，异步解析代理地址）
+    const hlsRef = hlsInstance;
+    if (isElectronEnv) {
+      resolveElectronStreamUrl(finalUrl).then(proxiedUrl => {
+        // 期间播放器已被销毁或重建（快速切集）时丢弃过期回调
+        if (!hlsInstance || hlsInstance !== hlsRef) return;
+        hlsInstance.loadSource(proxiedUrl);
+        hlsInstance.attachMedia(video);
+      });
+    } else {
+      hlsInstance.loadSource(finalUrl);
+      hlsInstance.attachMedia(video);
+    }
 
     hlsInstance.on(Hls.Events.MANIFEST_PARSED, function (_, data) {
       if (timeoutTimer) clearTimeout(timeoutTimer);
       errorMessage.value = '';
       liveRetryCount.value = 0;
 
-      if (data.levels && data.levels.length > 0) {
-        hlsInstance!.currentLevel = data.levels.length - 1;
+      if (data.levels && data.levels.length > 1) {
+        // 自动码率：不再锁死最高档，弱网从低档快速起播，带宽充足时自动升档
+        hlsInstance!.currentLevel = -1;
       }
-      
+
       if (props.isLive) {
         video.play().catch(() => {});
       }
@@ -424,7 +496,7 @@ const initPlayer = (url: string) => {
         }, 1200);
       }
     }
-  }, 12000);
+  }, props.isLive ? 12000 : 20000); // 弱网下点播起播放宽到 20s，交给重试与 ABR 先自救
 
   try {
     const savedVolume = parseFloat(localStorage.getItem('NEXUS_PLAYER_VOLUME') || '0.8');

@@ -36,6 +36,7 @@ interface ElectronAPI {
   getLiveChannels: () => Promise<ElectronLiveChannelsResult>;
   getLiveStream: (channelId: number) => Promise<ElectronLiveStreamResult>;
   getLiveStreamProxyUrl: (url: string) => Promise<string>;
+  getStreamProxyUrl: (url: string) => Promise<string>;
 }
 
 interface Window {
