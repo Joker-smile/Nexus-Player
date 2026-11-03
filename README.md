@@ -137,6 +137,12 @@ cd android
 > `android/app/build/outputs/apk/debug/NexusPlayer-1.0.4.apk`
 > `android/app/build/outputs/apk/release/NexusPlayer-1.0.4.apk`
 
+> **🔑 固定签名说明**：Release APK 使用仓库内置的固定证书 `android/keystore/nexus-release.jks`（alias: `nexus`），
+> 保证本地与 GitHub Actions 构建的包签名一致，各版本之间可直接覆盖升级。
+> 仓库为私有，随仓库分发是安全的；若需更换证书，请重新生成 keystore 并同步修改
+> `android/app/build.gradle` 中 `signingConfigs.release` 的四项配置。
+> ⚠️ 更换证书后，已安装的旧版本必须先卸载才能安装新版本。
+
 ---
 
 ## 📁 规范的项目结构

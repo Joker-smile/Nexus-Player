@@ -18,14 +18,23 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    signingConfigs {
+        release {
+            // 固定发布证书（随仓库分发，仓库为私有）：
+            // 保证本地与 GitHub Actions 构建的 APK 签名一致，各版本之间可以直接覆盖升级。
+            // 若需更换，请重新生成 keystore 并同步修改以下四项。
+            storeFile file('../keystore/nexus-release.jks')
+            storePassword 'nexusPlayer2026'
+            keyAlias 'nexus'
+            keyPassword 'nexusPlayer2026'
+        }
+    }
     buildTypes {
         release {
             // R8 代码压缩 + 资源裁剪，显著减小安装包体积
             minifyEnabled true
             shrinkResources true
-            // 本地/CI 默认使用调试证书，保证 release APK 可直接安装；
-            // 正式上架请替换为自己的 release keystore。
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
