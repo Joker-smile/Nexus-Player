@@ -1,6 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { LiveChannel } from '../types/live';
 import { detectCategory } from '../utils/live';
+import { BACKUP_LIVE_SOURCES, m3uEntryToChannel, mergeLiveChannels, parseM3U, type LiveSourceConfig } from '../utils/m3u';
 
 const CHANNELS_CACHE_KEY = 'NEXUS_HDRIP_CHANNELS';
 const STREAM_CACHE_KEY = 'NEXUS_HDRIP_STREAMS';
@@ -189,7 +190,31 @@ export class LiveTvService {
     }
 
     if (rawChannels.length === 0) {
-      // 网络失败时降级返回本地旧缓存
+      console.warn('[LiveTvService] hd.rip 主源无返回，尝试备用源...');
+    }
+
+    // hd.rip 主源频道格式化并自动分类
+    const formatted: LiveChannel[] = rawChannels.map((item: any) => {
+      const channel: LiveChannel = {
+        id: item.id,
+        name: item.name ? item.name.trim() : `频道 ${item.id}`,
+        codec: item.codec || '',
+        ok: item.ok ?? 1,
+        logo: item.logo ? (item.logo.startsWith('http') ? item.logo : `https://hd.rip${item.logo}`) : '',
+        intro: item.intro || '',
+        category: detectCategory(item.name || '', item.intro || ''),
+        sourceId: 'hdrip',
+        sourceLabel: 'hd.rip',
+      };
+      return channel;
+    });
+
+    // 备用源（iptv-org 港澳台）与主源合并：主源优先、来源可区分、同名频道互为容灾
+    const backups = await this.loadBackupSources();
+    const merged = mergeLiveChannels(formatted, backups);
+
+    if (merged.length === 0) {
+      // 主源与备源全部失败：降级返回本地旧缓存
       try {
         const localData = localStorage.getItem(CHANNELS_CACHE_KEY);
         if (localData) {
@@ -203,30 +228,73 @@ export class LiveTvService {
       return [];
     }
 
-    // 格式化并自动分类
-    const formatted: LiveChannel[] = rawChannels.map((item: any) => {
-      const channel: LiveChannel = {
-        id: item.id,
-        name: item.name ? item.name.trim() : `频道 ${item.id}`,
-        codec: item.codec || '',
-        ok: item.ok ?? 1,
-        logo: item.logo ? (item.logo.startsWith('http') ? item.logo : `https://hd.rip${item.logo}`) : '',
-        intro: item.intro || '',
-        category: detectCategory(item.name || '', item.intro || '')
-      };
-      return channel;
-    });
-
-    this.cachedChannels = formatted;
+    this.cachedChannels = merged;
 
     try {
       localStorage.setItem(CHANNELS_CACHE_KEY, JSON.stringify({
         savedAt: Date.now(),
-        channels: formatted
+        channels: merged
       }));
     } catch (e) {}
 
-    return formatted;
+    return merged;
+  }
+
+  /** 拉取全部备用 m3u 直播源（仅港澳台），单源失败不影响其他源 */
+  private static async loadBackupSources(): Promise<{ source: LiveSourceConfig; channels: LiveChannel[] }[]> {
+    const results = await Promise.all(
+      BACKUP_LIVE_SOURCES.map(async (source, sourceIdx) => {
+        const channels = await this.loadM3USource(source, sourceIdx);
+        if (channels.length > 0) {
+          console.log(`[LiveTvService] 备用源 ${source.label} 载入 ${channels.length} 个频道`);
+        }
+        return { source, channels };
+      })
+    );
+    return results.filter(r => r.channels.length > 0);
+  }
+
+  /** 拉取单个 m3u 播放列表，主地址失败自动切换镜像 CDN */
+  private static async loadM3USource(source: LiveSourceConfig, sourceIdx: number): Promise<LiveChannel[]> {
+    const urls = [source.url, source.mirror].filter(Boolean) as string[];
+    const idBase = (sourceIdx + 1) * 100000;
+
+    for (const url of urls) {
+      try {
+        const text = await this.fetchText(url);
+        const entries = parseM3U(text);
+        if (entries.length > 0) {
+          return entries.map((entry, i) => m3uEntryToChannel(entry, source, idBase + i));
+        }
+      } catch (e) {
+        console.warn(`[LiveTvService] 备用源 ${source.label} 拉取失败 (${url}):`, e);
+      }
+    }
+    return [];
+  }
+
+  /** 按运行环境拉取纯文本资源（GitHub Pages 自带 CORS，原生端走 CapacitorHttp） */
+  private static async fetchText(url: string, timeoutMs: number = 12000): Promise<string> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await CapacitorHttp.get({ url, headers: { 'Accept': '*/*' }, connectTimeout: timeoutMs });
+      if (typeof res.data === 'string') return res.data;
+      return String(res.data ?? '');
+    }
+
+    const isDev = Boolean(import.meta.env.DEV);
+    const fetchUrl = (isDev && !url.includes('127.0.0.1') && !url.includes('localhost:'))
+      ? '/api/proxy?url=' + encodeURIComponent(url)
+      : url;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(fetchUrl, { signal: controller.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.text();
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -272,6 +340,15 @@ export class LiveTvService {
     const cached = this.streamCache[channelId];
     const isLocalProxyUrl = (url?: string) =>
       Boolean(url && (url.includes('127.0.0.1:') || url.includes('localhost:')));
+
+    // 备用 m3u 源频道：直链固定，无需 hd.rip 握手，直接（代理后）返回
+    const channel = this.cachedChannels.find(c => c.id === channelId);
+    if (channel && channel.sourceId && channel.sourceId !== 'hdrip') {
+      if (!channel.playUrl) {
+        throw new Error(`频道 [${channel.name}] 备用源缺少直链`);
+      }
+      return this.proxyIfNeeded(channel.playUrl);
+    }
 
     // 如果未过期（剩余时效 > 60 秒）且未要求强制刷新，直接返回缓存直链秒开
     if (!forceRefresh && cached && cached.playUrl && cached.expiresAt && nowSec < (cached.expiresAt - 60)) {
@@ -394,6 +471,17 @@ export class LiveTvService {
     // 若获取失败但有旧的可用直链，作为兜底返回
     if (cached && cached.playUrl && !isLocalProxyUrl(cached.playUrl)) {
       return this.proxyIfNeeded(cached.playUrl);
+    }
+
+    // hd.rip 主源直链获取失败 → 依次尝试备用源同名频道的直链容灾
+    if (channel && channel.backupUrls && channel.backupUrls.length > 0) {
+      for (const backupUrl of channel.backupUrls) {
+        if (isLocalProxyUrl(backupUrl)) continue;
+        try {
+          console.warn(`[LiveTvService] 主源直链失败，切换备用源: ${channel.name}`);
+          return await this.proxyIfNeeded(backupUrl);
+        } catch (e) {}
+      }
     }
 
     throw new Error(`无法获取频道 [${channelId}] 直链，请检查网络或稍后重试`);

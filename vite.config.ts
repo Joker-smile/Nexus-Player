@@ -1,10 +1,17 @@
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import path from 'path';
+import { readFileSync } from 'fs';
+
+const pkg = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'));
 
 // https://vitejs.dev/config/
 export default defineConfig({
   base: './', // 设置相对路径，确保 Electron 与 Web 100% 正确加载静态资源
+  define: {
+    // 构建期注入版本号，设置页与关于信息无需额外请求
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   server: {
     port: 5173,
     strictPort: false,

@@ -371,6 +371,23 @@ ipcMain.handle('hdrip-proxy-url', (_event, rawUrl) => buildProxyUrl(rawUrl));
 // 通用视频流代理接口（点播 m3u8/ts 复用同一本地代理，绕开 WebView 直连 CDN 的 RESET/403）
 ipcMain.handle('stream-proxy-url', (_event, rawUrl) => buildProxyUrl(rawUrl));
 
+// 应用内更新：返回当前版本，并允许打开项目 Release 页面（私有仓库需登录态，不暴露 token）
+ipcMain.handle('app-get-version', () => app.getVersion());
+ipcMain.handle('open-external', (_event, url) => {
+  try {
+    const parsed = new URL(String(url));
+    const allowed = parsed.protocol === 'https:' && (
+      parsed.hostname === 'github.com' ||
+      parsed.hostname === 'objects.githubusercontent.com'
+    );
+    if (!allowed) return { success: false, error: 'URL not allowed' };
+    shell.openExternal(parsed.toString());
+    return { success: true };
+  } catch (e) {
+    return { success: false, error: String(e) };
+  }
+});
+
 ipcMain.handle('hdrip-get-stream', async (_event, channelId) => {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {

@@ -30,6 +30,11 @@
         <button class="reset-btn" @click="resetToDefault">重置为默认</button>
         <button class="save-btn" @click="saveSettings">保存并刷新</button>
       </div>
+
+      <div class="about-footer">
+        <span class="app-version">Nexus Player v{{ appVersion }}</span>
+        <button class="update-btn" @click="checkUpdate">检查更新</button>
+      </div>
     </div>
   </div>
 </template>
@@ -45,6 +50,18 @@ const props = defineProps<{
 const emit = defineEmits(['close', 'saved']);
 
 const sources = ref<VideoSource[]>([]);
+const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
+
+const RELEASES_URL = 'https://github.com/Joker-smile/Nexus-Player/releases/latest';
+
+const checkUpdate = async () => {
+  // 私有仓库的 Release API 需要鉴权，这里直接唤起系统浏览器打开最新发布页
+  if (typeof window !== 'undefined' && window.electronAPI?.openExternal) {
+    await window.electronAPI.openExternal(RELEASES_URL);
+  } else if (typeof window !== 'undefined') {
+    window.open(RELEASES_URL, '_blank', 'noopener,noreferrer');
+  }
+};
 
 watch(() => props.visible, (newVal) => {
   if (newVal) {
@@ -200,7 +217,7 @@ const saveSettings = () => {
 }
 .source-inputs input:focus {
   outline: none;
-  border-color: var(--primary-color);
+  border-color: var(--accent-primary);
 }
 
 .delete-btn {
@@ -254,5 +271,38 @@ const saveSettings = () => {
 }
 .save-btn:hover {
   opacity: 0.9;
+}
+
+/* 关于与更新入口 */
+.about-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-color);
+}
+
+.app-version {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.update-btn {
+  padding: 7px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(200, 147, 60, 0.4);
+  background: rgba(200, 147, 60, 0.12);
+  color: #d6a54c;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.update-btn:hover {
+  background: rgba(200, 147, 60, 0.22);
+  border-color: rgba(200, 147, 60, 0.7);
 }
 </style>

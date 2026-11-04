@@ -91,6 +91,19 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: pnpm install --frozen-lockfile
+      - name: Configure Android signing
+        run: |
+          if [ -n "${NEXUS_KEYSTORE_PASSWORD}" ]; then
+            cat > android/keystore.properties <<EOF
+          storePassword=${NEXUS_KEYSTORE_PASSWORD}
+          keyPassword=${NEXUS_KEY_PASSWORD:-$NEXUS_KEYSTORE_PASSWORD}
+          keyAlias=${NEXUS_KEY_ALIAS:-nexus}
+          EOF
+          fi
+        env:
+          NEXUS_KEYSTORE_PASSWORD: ${{ secrets.NEXUS_KEYSTORE_PASSWORD }}
+          NEXUS_KEY_PASSWORD: ${{ secrets.NEXUS_KEY_PASSWORD }}
+          NEXUS_KEY_ALIAS: ${{ secrets.NEXUS_KEY_ALIAS }}
       - name: Build Android APK
         run: |
           pnpm build
@@ -161,25 +174,25 @@ jobs:
             | `.dmg` | macOS | Mac 安装包，首次打开如遇拦截请右键选择"打开" |
             | `.apk` | Android | 手机/平板安装包（R8 压缩优化） |
 
-            ## 🚀 v1.0.4 更新内容
+            ## 🚀 v1.0.5 更新内容
 
-            ### 📺 点播弱网播放优化（本次重点）
-            - 点播视频流并入本地代理链路（与直播同路）：绕开 WebView 直连 CDN 的连接重置 / 防盗链 403，弱网播放成功率大幅提升
-            - 代理新增 keep-alive 连接池：分片连接复用，省去每个分片的 TCP/TLS 握手
-            - Referer 按资源域名自动注入，破解常见防盗链拦截
+            ### 📺 电视直播：主备双源与来源标识（本次重点）
+            - 新增 iptv-org **港澳台**备用源（香港 / 台湾 / 澳门），不含中国大陆频道
+            - hd.rip 主源握手或接口失败时自动降级到备用源
+            - 单频道直链失败时按同名频道自动回退，播放不中断
+            - 频道列表显示来源徽标，主源 / 备源一眼可辨
+            - 备用列表支持 jsDelivr CDN 镜像自动切换
 
-            ### ⚡ 播放器容错
-            - 自动码率（ABR）起播：弱网从低档秒开，带宽充足自动升档，不再锁死最高码率
-            - 弱网重试加强：清单/分级重试 4 次、分片重试 6 次（指数退避）
-            - 点播起播超时放宽至 20 秒
-            - 新增卡顿看门狗：缓冲停滞自动恢复加载，反复停滞才切换备用线路
-            - 修复快速切集时代理解析的竞态问题
+            ### 🧱 工程质量
+            - App.vue 拆分：TV 遥控抽离为 `useTvRemote`，样式外置，主组件 3300+ 行 → 1400+ 行
+            - Electron 29 → 45.2.2，electron-builder 24 → 26
+            - 新增 M3U 解析与频道合并单元测试，Vitest 用例 13 → 21
+            - 设置页新增版本信息与「检查更新」入口
 
-            ### 🎨 界面主题（v1.0.3 延续）
-            - 腾讯视频风格配色：`#141414` 深灰底 + `#C8933C` 金色主色，去除紫色渐变与霓虹光效
-
-            ### 🛠 工程
-            - CI 修复发布产物缺失安卓包的问题；类型检查 + 单元测试纳入发布门禁
+            ### ⚡ 播放稳定性（1.0.4 延续）
+            - 点播流并入本地代理 + keep-alive 连接池，弱网起播更快
+            - ABR 自动码率、HLS 指数退避重试、卡顿看门狗
+            - 一次 token + SSRF 防护，移除全局 `disable-web-security`
           draft: false
           prerelease: false
           files: artifacts/*

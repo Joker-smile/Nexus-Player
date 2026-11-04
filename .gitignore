@@ -45,3 +45,6 @@ _tmp_*
 *.tmp
 *.bak
 .cache/
+
+# Android signing credentials (local only)
+android/keystore.properties

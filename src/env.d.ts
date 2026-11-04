@@ -1,5 +1,8 @@
 /// <reference types="vite/client" />
 
+/** 构建期由 vite.config.ts 注入的应用版本号 */
+declare const __APP_VERSION__: string;
+
 interface ElectronLiveInitResult {
   success: boolean;
   cookie?: string;
@@ -37,6 +40,8 @@ interface ElectronAPI {
   getLiveStream: (channelId: number) => Promise<ElectronLiveStreamResult>;
   getLiveStreamProxyUrl: (url: string) => Promise<string>;
   getStreamProxyUrl: (url: string) => Promise<string>;
+  getAppVersion: () => Promise<string>;
+  openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
 }
 
 interface Window {

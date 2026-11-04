@@ -1,5 +1,16 @@
 apply plugin: 'com.android.application'
 
+// 发布证书凭据：优先读取本地 `android/keystore.properties`（已 gitignore），
+// 其次读取 CI 环境变量；仅在两者都缺失时回退到旧默认值，保证历史构建可复现。
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+def releaseStorePassword = System.getenv('NEXUS_KEYSTORE_PASSWORD') ?: keystoreProps.getProperty('storePassword') ?: 'nexusPlayer2026'
+def releaseKeyPassword = System.getenv('NEXUS_KEY_PASSWORD') ?: keystoreProps.getProperty('keyPassword') ?: releaseStorePassword
+def releaseKeyAlias = System.getenv('NEXUS_KEY_ALIAS') ?: keystoreProps.getProperty('keyAlias') ?: 'nexus'
+
 android {
     namespace = "com.nexus.player"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +18,8 @@ android {
         applicationId "com.nexus.player"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "1.0.4"
+        versionCode 5
+        versionName "1.0.5"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
@@ -20,13 +31,13 @@ android {
     }
     signingConfigs {
         release {
-            // 固定发布证书（随仓库分发，仓库为私有）：
+            // 固定发布证书（随私有仓库分发）：
             // 保证本地与 GitHub Actions 构建的 APK 签名一致，各版本之间可以直接覆盖升级。
-            // 若需更换，请重新生成 keystore 并同步修改以下四项。
+            // 凭据优先来自 android/keystore.properties 或环境变量，见文件顶部解析逻辑。
             storeFile file('../keystore/nexus-release.jks')
-            storePassword 'nexusPlayer2026'
-            keyAlias 'nexus'
-            keyPassword 'nexusPlayer2026'
+            storePassword releaseStorePassword
+            keyAlias releaseKeyAlias
+            keyPassword releaseKeyPassword
         }
     }
     buildTypes {
