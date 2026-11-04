@@ -69,7 +69,7 @@
 - **M3U 解析器**：仅保留可走 Hls.js 管线的 `.m3u8` / `.ts` 源，过滤 YouTube 等外链，自动清洗画质与 `[Geo-blocked]` 等噪音标注。
 
 #### 🧱 工程质量与体验
-- **App.vue 拆分**：TV 遥控交互抽离为 `useTvRemote` composable，约 1.6KB 样式外置到 `styles/app.css`，主组件从 3300+ 行降到 1400+ 行。
+- **App.vue 拆分**：TV 遥控交互抽离为 `useTvRemote` composable，样式外置到 `styles/app.css`，主组件从 3300+ 行降到 1300+ 行。
 - **应用内更新入口**：设置页显示当前版本并提供「检查更新」，一键唤起系统浏览器打开最新 Release 页面。
 - **Electron 45 升级**：桌面端运行时从 Electron 29 升级到 45.2.2，获得新版 Chromium 安全修复与更好的视频解码支持。
 - **测试覆盖**：新增 M3U 解析 / 频道合并单元测试，Vitest 用例从 13 增至 21。

@@ -184,7 +184,7 @@ jobs:
             - 备用列表支持 jsDelivr CDN 镜像自动切换
 
             ### 🧱 工程质量
-            - App.vue 拆分：TV 遥控抽离为 `useTvRemote`，样式外置，主组件 3300+ 行 → 1400+ 行
+            - App.vue 拆分：TV 遥控抽离为 `useTvRemote`，样式外置，主组件 3300+ 行 → 1300+ 行
             - Electron 29 → 45.2.2，electron-builder 24 → 26
             - 新增 M3U 解析与频道合并单元测试，Vitest 用例 13 → 21
             - 设置页新增版本信息与「检查更新」入口
