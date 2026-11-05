@@ -57,8 +57,11 @@ export default defineConfig({
               return;
             }
 
-            // 强制将 HTTPS 降级为 HTTP，绕过 Node.js 18 fetch TLS Fingerprint 被 WAF(Cloudflare) 拦截的问题
-            targetUrl = targetUrl.replace(/^https:/, 'http:');
+            // 仅对 hd.rip 强制将 HTTPS 降级为 HTTP，绕过 WAF(Cloudflare) 对 Node fetch 指纹的拦截；
+            // 其他公开源（iptv-org 等）保持原协议，避免误伤 https-only 站点
+            if (/^https:\/\/(?:[^/]*\.)?hd\.rip(?:\/|$)/i.test(targetUrl)) {
+              targetUrl = targetUrl.replace(/^https:/, 'http:');
+            }
 
             const headers: Record<string, string> = {};
             if (req.headers['user-agent']) {

@@ -1,5 +1,4 @@
-import type { LiveChannel, LiveCategory } from '../types/live';
-import { detectCategory } from './live';
+import type { LiveChannel } from '../types/live';
 import { normalizeTitle } from './text';
 
 /** M3U 播放列表条目（解析 #EXTINF 元数据 + 播放地址） */
@@ -35,9 +34,19 @@ export function parseM3U(text: string): M3UEntry[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line.startsWith('#EXTINF')) continue;
+    // 地域限制频道（[Geo-blocked]）在境外必然 403/超时，直接跳过
+    if (line.includes('[Geo-blocked]')) continue;
 
-    // 名称在最后一个逗号之后（属性中不会出现裸逗号结尾）
-    const commaIdx = line.indexOf(',');
+    // 名称在最后一个「引号外」的逗号之后：
+    // 部分源带 http-user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) ..."，
+    // 属性值内部含逗号，简单的 indexOf(',') 会把台名截断。
+    let commaIdx = -1;
+    let inQuotes = false;
+    for (let k = 0; k < line.length; k++) {
+      const ch = line[k];
+      if (ch === '"') inQuotes = !inQuotes;
+      else if (ch === ',' && !inQuotes) commaIdx = k;
+    }
     const meta = commaIdx >= 0 ? line.slice(0, commaIdx) : line;
     const name = commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : '';
     if (!name) continue;
@@ -80,6 +89,88 @@ export function cleanChannelName(raw: string): string {
     .trim();
 }
 
+/**
+ * 备用源频道中文名映射。
+ * iptv-org 港澳台列表使用英文台名，这里按台名归一化键翻译为中文；
+ * 未收录的台名保持原文。
+ */
+const ZH_CHANNEL_NAMES: Record<string, string> = {
+  // 香港
+  'asiandrama': '亚洲剧集',
+  'bstv(hongkong)': 'BSTV 香港',
+  'celestialmovies': '天映频道',
+  'goldenjade': '黄金翡翠台',
+  'hongkonginternationalbusinesschannel': '香港国际财经台',
+  'hoyinfotainment': 'HOY 资讯台',
+  'hoytv': 'HOY TV',
+  'jade': '翡翠台',
+  'tvbjade': '翡翠台',
+  'pearl': '明珠台',
+  'tvbpearl': '明珠台',
+  'tvbnews': '无线新闻台',
+  'meiahmoviechannel': '美亚电影台',
+  'petclubtv': '宠物俱乐部',
+  'phoenixchinesechannel': '凤凰卫视中文台',
+  'phoenixinfonewschannel': '凤凰卫视资讯台',
+  'rthktv31': '港台电视31',
+  'rthktv32': '港台电视32',
+  'rthktv33': '港台电视33',
+  'rthktv34': '港台电视34',
+  'rthktv35': '港台电视35',
+  'viutv': 'ViuTV',
+  'viutv99': 'ViuTV',
+  // 台湾
+  'animaxasiataiwan': 'Animax 台湾',
+  'axnasiataiwan': 'AXN 台湾',
+  'beautifullifetv': '美丽人生台',
+  'cgntvchinese': 'CGNTV 中文台',
+  'cinemaxasiataiwan': 'Cinemax 台湾',
+  'ctivariety': '中天综合台',
+  'cts': '华视主频',
+  'ctsnews': '华视新闻',
+  'daai1': '大爱一台',
+  'daai2': '大爱二台',
+  'dalitv': '大立电视',
+  'discoveryasiataiwan': 'Discovery 亚洲台湾',
+  'ebcfinancialnews': '东森财经新闻',
+  'ebcforeignmovie': '东森洋片台',
+  'ebcnews': '东森新闻台',
+  'ftv(taiwan)': '民视无线台',
+  'ftv': '民视无线台',
+  'ftvone': '民视第一台',
+  'good2': '好消息2台',
+  'goodtv(taiwan)': '好消息电视台',
+  'hakkatv': '客家电视台',
+  'hboasiataiwan': 'HBO 亚洲台湾',
+  'indigenoustv': '原住民族电视台',
+  'motv': 'MOMO 购物台',
+  'ntdtvasiapacific': '新唐人亚太台',
+  'pts3': '公视三台',
+  'setnews': '三立新闻台',
+  'sjtv': '世界卫视',
+  'suprememastertv': '无上师电视台',
+  'taiwanindigenoustv': '台湾原住民族电视台',
+  'ttv': '台视主频',
+  'ttvnews': '台视新闻',
+  'tvbsnews': 'TVBS 新闻台',
+  'tvbsasia': 'TVBS Asia',
+  'wxtv': '唯心电视台',
+  // 澳门
+  'canalmacau': '澳门电视台',
+  'lotustv': '莲花卫视',
+  'tdmentertainment': '澳视娱乐台',
+  'tdminformation': '澳视资讯台',
+  'tdmoumun': '澳视澳门台',
+  'tdmsports': '澳视体育台',
+  'tdmmacausatellite': '澳视卫星台',
+};
+
+/** 英文台名转中文（未收录时原样返回） */
+export function translateChannelName(name: string): string {
+  const key = name.toLowerCase().replace(/[\s\-_.·]+/g, '');
+  return ZH_CHANNEL_NAMES[key] || name;
+}
+
 /** 备用直播源配置 */
 export interface LiveSourceConfig {
   id: string;
@@ -88,8 +179,6 @@ export interface LiveSourceConfig {
   url?: string;
   /** m3u 源的镜像地址（主地址超时后自动切换） */
   mirror?: string;
-  /** 按地区归入的分类（作为关键词识别不出时的兜底） */
-  region?: LiveCategory;
 }
 
 /** 内置备用源：仅港澳台（iptv-org 按国家分列表，天然不含大陆频道） */
@@ -100,7 +189,6 @@ export const BACKUP_LIVE_SOURCES: LiveSourceConfig[] = [
     type: 'm3u',
     url: 'https://iptv-org.github.io/iptv/countries/hk.m3u',
     mirror: 'https://cdn.jsdelivr.net/gh/iptv-org/iptv@master/streams/hk.m3u',
-    region: '港澳台',
   },
   {
     id: 'iptvorg-tw',
@@ -108,7 +196,6 @@ export const BACKUP_LIVE_SOURCES: LiveSourceConfig[] = [
     type: 'm3u',
     url: 'https://iptv-org.github.io/iptv/countries/tw.m3u',
     mirror: 'https://cdn.jsdelivr.net/gh/iptv-org/iptv@master/streams/tw.m3u',
-    region: '台湾精选',
   },
   {
     id: 'iptvorg-mo',
@@ -116,30 +203,25 @@ export const BACKUP_LIVE_SOURCES: LiveSourceConfig[] = [
     type: 'm3u',
     url: 'https://iptv-org.github.io/iptv/countries/mo.m3u',
     mirror: 'https://cdn.jsdelivr.net/gh/iptv-org/iptv@master/streams/mo.m3u',
-    region: '港澳台',
   },
 ];
 
 /**
  * 把 M3U 条目转换为直播频道模型。
- * 分类策略：先走关键词智能识别（含中英文台名），
- * 识别不出（默认影视综合）时按源地区归类。
+ * 备用源频道统一归入「备用源」分类（来源地区保留在 sourceLabel/简介中），
+ * 台名优先翻译为中文。
  */
 export function m3uEntryToChannel(
   entry: M3UEntry,
   source: LiveSourceConfig,
   id: number
 ): LiveChannel {
-  const detected = detectCategory(entry.name, entry.group || '');
-  const fallback = source.region || '影视综合';
-  const category: LiveCategory = detected === '影视综合' ? fallback : detected;
-
   return {
     id,
-    name: entry.name,
+    name: translateChannelName(entry.name),
     logo: entry.logo || '',
-    intro: entry.group ? `来自 ${source.label} 备用源` : `来自 ${source.label} 备用源`,
-    category,
+    intro: `备用源 · ${source.label}`,
+    category: '备用源',
     playUrl: entry.url,
     sourceId: source.id,
     sourceLabel: source.label,

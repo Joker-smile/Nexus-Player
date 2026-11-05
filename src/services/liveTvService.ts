@@ -5,7 +5,11 @@ import { BACKUP_LIVE_SOURCES, m3uEntryToChannel, mergeLiveChannels, parseM3U, ty
 
 const CHANNELS_CACHE_KEY = 'NEXUS_HDRIP_CHANNELS';
 const STREAM_CACHE_KEY = 'NEXUS_HDRIP_STREAMS';
+const PROBE_CACHE_KEY = 'NEXUS_BACKUP_STREAM_PROBE';
 const CHANNELS_CACHE_TTL = 1000 * 60 * 60 * 6; // 6 小时自动更新频道列表
+const PROBE_CACHE_TTL = 1000 * 60 * 60 * 6;    // 备用源可用性结果缓存 6 小时
+const PROBE_TIMEOUT_MS = 5000;
+const PROBE_CONCURRENCY = 6;
 
 interface StreamCacheItem {
   playUrl: string;
@@ -20,6 +24,23 @@ export class LiveTvService {
   private static streamInflight = new Map<number, Promise<string>>();
   private static androidCookie: string = '';
   private static isInitialized = false;
+  private static channelListeners: ((channels: LiveChannel[]) => void)[] = [];
+
+  /** 后台校验备用源后列表发生变化时通知订阅方（App.vue 刷新界面） */
+  static onChannelsUpdated(listener: (channels: LiveChannel[]) => void): () => void {
+    this.channelListeners.push(listener);
+    return () => {
+      this.channelListeners = this.channelListeners.filter(fn => fn !== listener);
+    };
+  }
+
+  private static notifyChannelsUpdated(channels: LiveChannel[]): void {
+    for (const fn of this.channelListeners) {
+      try {
+        fn(channels);
+      } catch (e) {}
+    }
+  }
 
   /**
    * 初始化直播服务（每次启动自动调用）
@@ -113,7 +134,10 @@ export class LiveTvService {
             if (Date.now() - (parsed.savedAt || 0) < CHANNELS_CACHE_TTL) {
               this.cachedChannels = parsed.channels.map((c: any) => ({
                 ...c,
-                category: detectCategory(c.name || '', c.intro || '')
+                // 备用源频道固定归入「备用源」，不参与关键词重新分类
+                category: c.sourceId && c.sourceId !== 'hdrip'
+                  ? '备用源'
+                  : detectCategory(c.name || '', c.intro || '')
               }));
               return this.cachedChannels;
             }
@@ -237,6 +261,10 @@ export class LiveTvService {
       }));
     } catch (e) {}
 
+    // 后台探测备用源直链可用性，剔除失效频道后自动通知界面刷新
+    // （不阻塞列表首屏，探测走与真实播放相同的代理链路）
+    void this.validateBackupChannels(merged);
+
     return merged;
   }
 
@@ -271,6 +299,132 @@ export class LiveTvService {
       }
     }
     return [];
+  }
+
+  /**
+   * 后台校验备用源频道可用性：
+   * iptv-org 列表里存在大量失效/地域限制的流（实测仅约 1/5 可播），
+   * 这里用与真实播放相同的链路逐一探测 m3u8 清单，剔除失效频道并写回缓存。
+   */
+  private static async validateBackupChannels(channels: LiveChannel[]): Promise<void> {
+    const backupChannels = channels.filter(c => c.sourceId && c.sourceId !== 'hdrip' && c.playUrl);
+    if (backupChannels.length === 0) return;
+
+    const cache = this.loadProbeCache();
+    const now = Date.now();
+    const pending = backupChannels.filter(c => {
+      const hit = cache[c.playUrl!];
+      return !hit || now - hit.at > PROBE_CACHE_TTL;
+    });
+
+    await this.runWithConcurrency(pending, PROBE_CONCURRENCY, async (channel) => {
+      const ok = await this.probeStreamUrl(channel.playUrl!);
+      cache[channel.playUrl!] = { ok, at: Date.now() };
+    });
+    this.saveProbeCache(cache);
+
+    const alive = channels.filter(c => {
+      if (!c.sourceId || c.sourceId === 'hdrip') return true;
+      if (!c.playUrl) return false;
+      const hit = cache[c.playUrl];
+      return !hit || hit.ok;
+    });
+
+    // 安全阀：本地网络异常导致备用源全灭时保留原列表，避免把可用频道误删
+    const aliveBackupCount = alive.filter(c => c.sourceId && c.sourceId !== 'hdrip').length;
+    if (backupChannels.length >= 3 && aliveBackupCount === 0) return;
+
+    if (alive.length === channels.length) return;
+
+    console.log(`[LiveTvService] 备用源校验完成：${backupChannels.length} → ${aliveBackupCount} 个可用频道`);
+    this.cachedChannels = alive;
+    try {
+      localStorage.setItem(CHANNELS_CACHE_KEY, JSON.stringify({
+        savedAt: Date.now(),
+        channels: alive
+      }));
+    } catch (e) {}
+    this.notifyChannelsUpdated(alive);
+  }
+
+  /** 限量并发执行 */
+  private static async runWithConcurrency<T>(
+    items: T[],
+    limit: number,
+    task: (item: T) => Promise<void>
+  ): Promise<void> {
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (cursor < items.length) {
+        const item = items[cursor++];
+        try {
+          await task(item);
+        } catch (e) {}
+      }
+    });
+    await Promise.all(workers);
+  }
+
+  /** 探测单个 m3u8 是否可拉取（桌面端走本地代理，与真实播放链路一致） */
+  private static async probeStreamUrl(rawUrl: string): Promise<boolean> {
+    try {
+      if (typeof window !== 'undefined' && window.electronAPI?.getLiveStreamProxyUrl) {
+        const proxied = await window.electronAPI.getLiveStreamProxyUrl(rawUrl);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+        try {
+          const res = await fetch(proxied, { signal: controller.signal });
+          return res.ok;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      if (Capacitor.isNativePlatform()) {
+        const res = await CapacitorHttp.get({
+          url: rawUrl,
+          headers: { 'Accept': '*/*' },
+          connectTimeout: PROBE_TIMEOUT_MS,
+          readTimeout: PROBE_TIMEOUT_MS,
+        });
+        return res.status >= 200 && res.status < 400;
+      }
+
+      const isDev = Boolean(import.meta.env.DEV);
+      const url = isDev ? '/api/proxy?url=' + encodeURIComponent(rawUrl) : rawUrl;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+      try {
+        const res = await fetch(url, { signal: controller.signal });
+        return res.ok;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (e) {
+      return false;
+    }
+  }
+
+  private static loadProbeCache(): Record<string, { ok: boolean; at: number }> {
+    try {
+      const raw = localStorage.getItem(PROBE_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (e) {}
+    return {};
+  }
+
+  private static saveProbeCache(cache: Record<string, { ok: boolean; at: number }>): void {
+    try {
+      const now = Date.now();
+      const kept: Record<string, { ok: boolean; at: number }> = {};
+      for (const [url, item] of Object.entries(cache)) {
+        if (item && now - item.at <= PROBE_CACHE_TTL * 2) kept[url] = item;
+      }
+      localStorage.setItem(PROBE_CACHE_KEY, JSON.stringify(kept));
+    } catch (e) {}
   }
 
   /** 按运行环境拉取纯文本资源（GitHub Pages 自带 CORS，原生端走 CapacitorHttp） */

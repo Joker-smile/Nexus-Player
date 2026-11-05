@@ -233,9 +233,138 @@ function isSafeProxyTarget(rawUrl) {
 // 本地代理的 keep-alive 连接池：点播动辄数百个分片，复用连接省去每个分片的 TCP/TLS 握手
 const streamAgentHttp = new http.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 16 });
 const streamAgentHttps = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 16 });
+// 公开 IPTV 源大量存在证书过期/域名不匹配，非 hd.rip 主机放宽校验；
+// 访问 hd.rip 仍使用严格校验的 streamAgentHttps，避免会话 Cookie 遭中间人窃取。
+const streamAgentHttpsInsecure = new https.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 30000,
+  maxSockets: 16,
+  rejectUnauthorized: false
+});
+
+const MAX_STREAM_REDIRECTS = 4;
+
+/** 向目标地址发起代理请求，自动跟随 3xx 跳转（Node 原生不跟随） */
+function pipeUpstream(req, res, targetUrl, redirectsLeft) {
+  if (!isSafeProxyTarget(targetUrl)) {
+    if (!res.headersSent) res.writeHead(403, { 'Content-Type': 'text/plain' });
+    return res.end('Target not allowed');
+  }
+
+  const u = new URL(targetUrl);
+  const isHdripHost = /(^|\.)hd\.rip$/i.test(u.hostname);
+  const headers = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+    'Accept': '*/*',
+    // 防盗链 CDN 通常要求 Referer 与资源自身同源；hd.rip 直链固定为其站点
+    'Referer': isHdripHost ? 'https://hd.rip/' : `${u.protocol}//${u.host}/`
+  };
+  if (isHdripHost && hdripSessionCookie) {
+    headers['Cookie'] = hdripSessionCookie;
+  }
+
+  const client = u.protocol === 'https:' ? https : http;
+  const agent = u.protocol === 'https:'
+    ? (isHdripHost ? streamAgentHttps : streamAgentHttpsInsecure)
+    : streamAgentHttp;
+
+  const proxyReq = client.request({
+    hostname: u.hostname,
+    port: u.port || (u.protocol === 'https:' ? 443 : 80),
+    path: u.pathname + u.search,
+    method: req.method,
+    headers,
+    timeout: 15000,
+    agent
+  }, (remoteRes) => {
+    const status = remoteRes.statusCode || 502;
+
+    // 跟随重定向：iptv-org 等公开源大量使用 301/302，直接透传会让
+    // Hls.js 跳去外部域并因缺少 CORS 头而卡死
+    if (status >= 300 && status < 400 && remoteRes.headers.location) {
+      remoteRes.resume();
+      if (redirectsLeft <= 0) {
+        if (!res.headersSent) res.writeHead(508, { 'Content-Type': 'text/plain' });
+        return res.end('Too many redirects');
+      }
+      let nextUrl;
+      try {
+        nextUrl = new URL(remoteRes.headers.location, targetUrl).toString();
+      } catch (e) {
+        if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain' });
+        return res.end('Bad redirect location');
+      }
+      return pipeUpstream(req, res, nextUrl, redirectsLeft - 1);
+    }
+
+    const contentType = String(remoteRes.headers['content-type'] || '').toLowerCase();
+    const isM3u8 = targetUrl.includes('.m3u8') || contentType.includes('mpegurl');
+
+    if (isM3u8 && status === 200) {
+      let body = '';
+      remoteRes.setEncoding('utf8');
+      remoteRes.on('data', chunk => body += chunk);
+      remoteRes.on('end', () => {
+        const query = u.search;
+        const baseUrl = targetUrl.slice(0, targetUrl.lastIndexOf('/') + 1);
+
+        const rewritten = body.split('\n').map(line => {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith('#')) return line;
+
+          let fullTsUrl = trimmed;
+          if (!fullTsUrl.startsWith('http://') && !fullTsUrl.startsWith('https://')) {
+            fullTsUrl = baseUrl + trimmed;
+          }
+          if (query && !fullTsUrl.includes('?')) {
+            fullTsUrl += query;
+          }
+
+          return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(fullTsUrl)}&token=${proxyToken}`;
+        }).join('\n');
+
+        res.writeHead(200, {
+          'Content-Type': 'application/vnd.apple.mpegurl',
+          'Content-Length': Buffer.byteLength(rewritten),
+          'Access-Control-Allow-Origin': '*'
+        });
+        res.end(rewritten);
+      });
+    } else {
+      // 直接透传音视频分片二进制流
+      const respHeaders = { ...remoteRes.headers, 'access-control-allow-origin': '*' };
+      res.writeHead(status, respHeaders);
+      remoteRes.pipe(res);
+    }
+  });
+
+  proxyReq.on('error', (err) => {
+    console.warn('[StreamProxy] 代理请求异常:', err.message);
+    if (!res.headersSent) {
+      res.writeHead(502, { 'Content-Type': 'text/plain' });
+    }
+    res.end('Proxy error: ' + err.message);
+  });
+
+  proxyReq.on('timeout', () => {
+    proxyReq.destroy();
+    if (!res.headersSent) {
+      res.writeHead(504, { 'Content-Type': 'text/plain' });
+    }
+    res.end('Proxy timeout');
+  });
+
+  // 首个请求透传客户端请求体；重定向后的新请求没有请求体
+  if (redirectsLeft === MAX_STREAM_REDIRECTS) {
+    req.pipe(proxyReq);
+  } else {
+    proxyReq.end();
+  }
+}
 
 function startLocalStreamProxy() {
-  if (proxyServer) return;  proxyServer = http.createServer((req, res) => {
+  if (proxyServer) return;
+  proxyServer = http.createServer((req, res) => {
     // 跨域全放行，允许本地 Chromium 无阻碍请求
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
@@ -254,97 +383,12 @@ function startLocalStreamProxy() {
       }
 
       const targetUrl = parsedReqUrl.searchParams.get('url');
-
       if (!targetUrl) {
         res.writeHead(400, { 'Content-Type': 'text/plain' });
         return res.end('Missing url parameter');
       }
 
-      if (!isSafeProxyTarget(targetUrl)) {
-        res.writeHead(403, { 'Content-Type': 'text/plain' });
-        return res.end('Target not allowed');
-      }
-
-      const u = new URL(targetUrl);
-      const isHdripHost = /(^|\.)hd\.rip$/i.test(u.hostname);
-      const headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-        'Accept': '*/*',
-        // 防盗链 CDN 通常要求 Referer 与资源自身同源；hd.rip 直链固定为其站点
-        'Referer': isHdripHost ? 'https://hd.rip/' : `${u.protocol}//${u.host}/`
-      };
-      if (isHdripHost && hdripSessionCookie) {
-        headers['Cookie'] = hdripSessionCookie;
-      }
-
-      const client = u.protocol === 'https:' ? https : http;
-      const proxyReq = client.request({
-        hostname: u.hostname,
-        port: u.port || (u.protocol === 'https:' ? 443 : 80),
-        path: u.pathname + u.search,
-        method: req.method,
-        headers,
-        timeout: 15000,
-        // keep-alive 连接池：点播动辄数百个分片，复用连接省去每个分片的 TCP/TLS 握手
-        agent: u.protocol === 'https:' ? streamAgentHttps : streamAgentHttp
-      }, (remoteRes) => {
-        const isM3u8 = targetUrl.includes('.m3u8') || (remoteRes.headers['content-type'] && remoteRes.headers['content-type'].includes('mpegurl'));
-
-        if (isM3u8 && remoteRes.statusCode === 200) {
-          let body = '';
-          remoteRes.setEncoding('utf8');
-          remoteRes.on('data', chunk => body += chunk);
-          remoteRes.on('end', () => {
-            const query = u.search;
-            const baseUrl = targetUrl.slice(0, targetUrl.lastIndexOf('/') + 1);
-
-            const rewritten = body.split('\n').map(line => {
-              const trimmed = line.trim();
-              if (!trimmed || trimmed.startsWith('#')) return line;
-              
-              let fullTsUrl = trimmed;
-              if (!fullTsUrl.startsWith('http://') && !fullTsUrl.startsWith('https://')) {
-                fullTsUrl = baseUrl + trimmed;
-              }
-              if (query && !fullTsUrl.includes('?')) {
-                fullTsUrl += query;
-              }
-
-              return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(fullTsUrl)}&token=${proxyToken}`;
-            }).join('\n');
-
-            res.writeHead(200, {
-              'Content-Type': 'application/vnd.apple.mpegurl',
-              'Content-Length': Buffer.byteLength(rewritten),
-              'Access-Control-Allow-Origin': '*'
-            });
-            res.end(rewritten);
-          });
-        } else {
-          // 直接透传音视频分片二进制流
-          const respHeaders = { ...remoteRes.headers, 'access-control-allow-origin': '*' };
-          res.writeHead(remoteRes.statusCode, respHeaders);
-          remoteRes.pipe(res);
-        }
-      });
-
-      proxyReq.on('error', (err) => {
-        console.warn('[StreamProxy] 代理请求异常:', err.message);
-        if (!res.headersSent) {
-          res.writeHead(502, { 'Content-Type': 'text/plain' });
-        }
-        res.end('Proxy error: ' + err.message);
-      });
-
-      proxyReq.on('timeout', () => {
-        proxyReq.destroy();
-        if (!res.headersSent) {
-          res.writeHead(504, { 'Content-Type': 'text/plain' });
-        }
-        res.end('Proxy timeout');
-      });
-
-      req.pipe(proxyReq);
+      pipeUpstream(req, res, targetUrl, MAX_STREAM_REDIRECTS);
     } catch (e) {
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'text/plain' });

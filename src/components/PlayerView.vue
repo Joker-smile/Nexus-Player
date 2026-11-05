@@ -434,8 +434,25 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
           console.warn('HLS 媒体解密/解码异常，尝试自动恢复:', data.details);
           hlsInstance?.recoverMediaError();
         } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          console.warn('HLS 网络连接异常，尝试重连:', data.details);
-          hlsInstance?.startLoad();
+          if (props.isLive) {
+            // 直播网络错误限次重试，避免失效源无限转圈不出错误提示
+            if (liveRetryCount.value < 2) {
+              liveRetryCount.value++;
+              console.warn(`HLS 网络连接异常，第 ${liveRetryCount.value}/2 次重连:`, data.details);
+              errorMessage.value = `直播流连接不稳定 (正在重连 ${liveRetryCount.value}/2)...`;
+              if (timeoutTimer) clearTimeout(timeoutTimer);
+              setTimeout(() => {
+                hlsInstance?.startLoad();
+              }, 1200);
+            } else {
+              console.warn('HLS 网络致命异常，停止重试:', data.details);
+              errorMessage.value = '直播源连接中断，请点击下方「刷新直链」或切换其他频道。';
+              if (timeoutTimer) clearTimeout(timeoutTimer);
+            }
+          } else {
+            console.warn('HLS 网络连接异常，尝试重连:', data.details);
+            hlsInstance?.startLoad();
+          }
         } else {
           console.warn('HLS 遇到致命异常:', data.details);
           if (props.isLive) {

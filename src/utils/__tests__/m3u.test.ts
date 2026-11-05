@@ -6,6 +6,7 @@ import {
   mergeLiveChannels,
   m3uEntryToChannel,
   parseM3U,
+  translateChannelName,
   type LiveSourceConfig,
 } from '../m3u';
 
@@ -39,20 +40,15 @@ describe('cleanChannelName', () => {
 });
 
 describe('parseM3U', () => {
-  it('解析标准 #EXTINF 并过滤非 HLS 源', () => {
+  it('解析标准 #EXTINF 并过滤非 HLS 与地域限制源', () => {
     const entries = parseM3U(SAMPLE);
-    expect(entries).toHaveLength(2);
+    // TVB News 标记 [Geo-blocked]，境外必然无法播放，应被剔除
+    expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({
       name: 'RTHK 31',
       url: 'https://example.com/rthk31/index.m3u8',
       logo: 'https://example.com/31.png',
       group: 'General',
-    });
-    // #EXTVLCOPT 附属行应被跳过，仍能取到后续 URL
-    expect(entries[1]).toMatchObject({
-      name: 'TVB News',
-      url: 'https://example.com/tvb-news/index.m3u8',
-      group: 'News',
     });
   });
 
@@ -63,7 +59,33 @@ describe('parseM3U', () => {
 
   it('兼容 CRLF 换行', () => {
     const entries = parseM3U(SAMPLE.replace(/\n/g, '\r\n'));
-    expect(entries).toHaveLength(2);
+    expect(entries).toHaveLength(1);
+  });
+
+  it('属性值内含逗号时仍能正确提取台名', () => {
+    const text = `#EXTM3U
+#EXTINF:-1 tvg-id="LotusTV.mo" tvg-logo="https://example.com/lotus.png" http-user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36" group-title="General",Lotus TV (720p)
+https://example.com/lotus/index.m3u8
+`;
+    const entries = parseM3U(text);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].name).toBe('Lotus TV');
+    expect(entries[0].group).toBe('General');
+  });
+});
+
+describe('translateChannelName', () => {
+  it('常见港澳台英文台名翻译为中文', () => {
+    expect(translateChannelName('RTHK TV 31')).toBe('港台电视31');
+    expect(translateChannelName('Jade')).toBe('翡翠台');
+    expect(translateChannelName('CTS')).toBe('华视主频');
+    expect(translateChannelName('TVBS-Asia')).toBe('TVBS Asia');
+    expect(translateChannelName('TDM Ou Mun')).toBe('澳视澳门台');
+    expect(translateChannelName('Lotus TV')).toBe('莲花卫视');
+  });
+
+  it('未收录台名保持原文', () => {
+    expect(translateChannelName('Some Unknown TV')).toBe('Some Unknown TV');
   });
 });
 
@@ -72,25 +94,27 @@ describe('m3uEntryToChannel', () => {
     id: 'iptvorg-hk',
     label: '香港',
     type: 'm3u',
-    region: '港澳台',
   };
 
-  it('关键词识别优先，识别不出按来源地区兜底', () => {
+  it('统一归入备用源分类，台名转中文并保留来源', () => {
     const news = m3uEntryToChannel(
       { name: 'TVB News', url: 'https://a.com/1.m3u8' },
       source,
       100001
     );
-    expect(news.category).toBe('新闻资讯');
+    expect(news.category).toBe('备用源');
+    expect(news.name).toBe('无线新闻台');
     expect(news.sourceId).toBe('iptvorg-hk');
     expect(news.sourceLabel).toBe('香港');
+    expect(news.intro).toContain('香港');
 
     const general = m3uEntryToChannel(
-      { name: 'RTHK 31', url: 'https://a.com/2.m3u8', group: 'General' },
+      { name: 'RTHK TV 31', url: 'https://a.com/2.m3u8', group: 'General' },
       source,
       100002
     );
-    expect(general.category).toBe('港澳台');
+    expect(general.category).toBe('备用源');
+    expect(general.name).toBe('港台电视31');
     expect(general.id).toBe(100002);
   });
 });
@@ -99,7 +123,6 @@ const BACKUP_SOURCE: LiveSourceConfig = {
   id: 'iptvorg-hk',
   label: '香港',
   type: 'm3u',
-  region: '港澳台',
 };
 
 describe('mergeLiveChannels', () => {
@@ -108,8 +131,8 @@ describe('mergeLiveChannels', () => {
     { id: 2, name: 'CCTV-5', logo: '', category: '体育赛事', playUrl: 'https://hd.rip/2.m3u8', sourceId: 'hdrip', sourceLabel: 'hd.rip' },
   ];
   const backup: LiveChannel[] = [
-    { id: 100001, name: '凤凰卫视', logo: '', category: '港澳台', playUrl: 'https://iptv/1.m3u8', sourceId: 'iptvorg-hk', sourceLabel: '香港' },
-    { id: 100002, name: 'RTHK 31', logo: '', category: '港澳台', playUrl: 'https://iptv/2.m3u8', sourceId: 'iptvorg-hk', sourceLabel: '香港' },
+    { id: 100001, name: '凤凰卫视', logo: '', category: '备用源', playUrl: 'https://iptv/1.m3u8', sourceId: 'iptvorg-hk', sourceLabel: '香港' },
+    { id: 100002, name: '港台电视31', logo: '', category: '备用源', playUrl: 'https://iptv/2.m3u8', sourceId: 'iptvorg-hk', sourceLabel: '香港' },
   ];
 
   it('主源优先，同名源挂为容灾直链，备源独有频道追加', () => {
@@ -120,7 +143,8 @@ describe('mergeLiveChannels', () => {
     expect(merged[0].backupUrls).toEqual(['https://iptv/1.m3u8']);
     expect(merged[1].name).toBe('CCTV-5');
     expect(merged[1].backupUrls).toEqual([]);
-    expect(merged[2].name).toBe('RTHK 31');
+    expect(merged[2].name).toBe('港台电视31');
+    expect(merged[2].category).toBe('备用源');
     expect(merged[2].sourceId).toBe('iptvorg-hk');
   });
 

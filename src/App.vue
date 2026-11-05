@@ -570,7 +570,8 @@ const liveCategories: LiveCategory[] = [
   '少儿动画', 
   '纪录探索', 
   '新马东南亚', 
-  '国际欧美'
+  '国际欧美',
+  '备用源'
 ];
 const currentLiveChannel = ref<LiveChannel | null>(null);
 const switchingChannelId = ref<number | null>(null);
@@ -771,6 +772,11 @@ const fetchLiveChannels = async (forceRefresh: boolean = false) => {
     loadingLiveChannels.value = false;
   }
 };
+
+// 备用源后台可用性校验完成后自动刷新列表
+const unsubscribeLiveChannels = LiveTvService.onChannelsUpdated((list) => {
+  liveChannels.value = list;
+});
 
 
 // 过滤后的直播频道列表
@@ -1434,6 +1440,7 @@ const handleVisibilityChange = () => {
 
 onBeforeUnmount(() => {
   flushHistory();
+  unsubscribeLiveChannels();
   if (unregisterTvRemote) {
     unregisterTvRemote();
   }
