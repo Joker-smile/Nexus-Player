@@ -109,6 +109,26 @@ ipcMain.handle('window-is-maximized', () => {
 
 // ==================== hd.rip 直播源代理与鉴权模块 ====================
 let hdripSessionCookie = '';
+// 限流保护：hd.rip 对高频请求 play.php 的 IP 会返回 200 + 全零假签名（s=000...），
+// 播放必然 403。触发后进入冷却期，冷却期内不再请求 hd.rip API，避免封禁延长。
+const HDRIP_COOLDOWN_MS = 120000;
+let hdripCooldownUntil = 0;
+function hdripThrottled() {
+  return Date.now() < hdripCooldownUntil;
+}
+function hdripMarkThrottled() {
+  hdripCooldownUntil = Date.now() + HDRIP_COOLDOWN_MS;
+}
+/** 识别频控响应：429 / {"error":"too_many_requests"} / 全零假签名直链 */
+function hdripIsThrottledPayload(statusCode, data) {
+  if (statusCode === 429) return true;
+  try {
+    const json = JSON.parse(data);
+    if (json && json.error === 'too_many_requests') return true;
+    if (json && json.url && /[?&]s=0{16,}/.test(json.url)) return true;
+  } catch (e) {}
+  return false;
+}
 
 function hdripRequest(pathUrl) {
   return new Promise((resolve, reject) => {
@@ -178,6 +198,12 @@ ipcMain.handle('hdrip-get-channels', async () => {
       const json = JSON.parse(res.data);
       if (json && Array.isArray(json.channels) && json.channels.length > 0) {
         return { success: true, channels: json.channels };
+      }
+      // 频控响应：停止重试，避免加重封禁
+      if (hdripIsThrottledPayload(res.statusCode, res.data)) {
+        hdripMarkThrottled();
+        console.warn('[hd.rip] 频道列表请求触发频控，进入冷却');
+        return { success: false, throttled: true, error: 'hd.rip 限流冷却中' };
       }
       hdripSessionCookie = '';
       await hdripRequest('https://hd.rip/');
@@ -440,6 +466,10 @@ ipcMain.handle('open-external', (_event, url) => {
 });
 
 ipcMain.handle('hdrip-get-stream', async (_event, channelId) => {
+  // 冷却期内直接快速失败，不再打 API（渲染层会走缓存/备用源容灾）
+  if (hdripThrottled()) {
+    return { success: false, throttled: true, error: 'hd.rip 限流冷却中，请稍后再试' };
+  }
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       if (!hdripSessionCookie) {
@@ -450,6 +480,13 @@ ipcMain.handle('hdrip-get-stream', async (_event, channelId) => {
       try {
         json = JSON.parse(res.data);
       } catch (e) {}
+
+      // 频控假签名：立即冷却并返回，不重试（重试只会加重封禁）
+      if (hdripIsThrottledPayload(res.statusCode, res.data)) {
+        hdripMarkThrottled();
+        console.warn(`[hd.rip] 触发频控（频道 ${channelId}），进入 ${HDRIP_COOLDOWN_MS / 1000}s 冷却`);
+        return { success: false, throttled: true, error: 'hd.rip 限流冷却中，请稍后再试' };
+      }
 
       // 如果返回了包含 url 的有效直链数据
       if (json && json.url) {

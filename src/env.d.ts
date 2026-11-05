@@ -17,6 +17,8 @@ interface ElectronLiveChannelsResult {
 
 interface ElectronLiveStreamResult {
   success: boolean;
+  /** hd.rip 触发频控、处于冷却期时为 true */
+  throttled?: boolean;
   data?: {
     url?: string;
     rawUrl?: string;

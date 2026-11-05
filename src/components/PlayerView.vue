@@ -77,6 +77,7 @@ import { Capacitor } from '@capacitor/core';
 import Artplayer from 'artplayer';
 import Hls from 'hls.js';
 import DlnaModal from './DlnaModal.vue';
+import { LiveTvService } from '../services/liveTvService';
 
 const props = defineProps<{
   videoUrl: string;
@@ -446,7 +447,9 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
               }, 1200);
             } else {
               console.warn('HLS 网络致命异常，停止重试:', data.details);
-              errorMessage.value = '直播源连接中断，请点击下方「刷新直链」或切换其他频道。';
+              errorMessage.value = LiveTvService.isHdripThrottled()
+                ? 'hd.rip 直播源限流冷却中（约 2 分钟），可先播放「备用源」分类频道。'
+                : '直播源连接中断，请点击下方「刷新直链」或切换其他频道。';
               if (timeoutTimer) clearTimeout(timeoutTimer);
             }
           } else {

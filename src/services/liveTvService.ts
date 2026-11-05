@@ -10,6 +10,8 @@ const CHANNELS_CACHE_TTL = 1000 * 60 * 60 * 6; // 6 小时自动更新频道列�
 const PROBE_CACHE_TTL = 1000 * 60 * 60 * 6;    // 备用源可用性结果缓存 6 小时
 const PROBE_TIMEOUT_MS = 6000;
 const PROBE_CONCURRENCY = 10;
+const HDRIP_THROTTLE_COOLDOWN_MS = 120000;     // hd.rip 频控冷却期：冷却内不打 play.php
+const HDRIP_ZERO_SIG_RE = /[?&]s=0{16,}/;      // 全零假签名（IP 被频控时 play.php 仍返回 200）
 
 interface StreamCacheItem {
   playUrl: string;
@@ -25,6 +27,21 @@ export class LiveTvService {
   private static androidCookie: string = '';
   private static isInitialized = false;
   private static channelListeners: ((channels: LiveChannel[]) => void)[] = [];
+  private static hdripThrottledUntil = 0;
+
+  /** hd.rip 是否处于限流冷却期（播放器可据此提示用户稍后再试） */
+  static isHdripThrottled(): boolean {
+    return Date.now() < this.hdripThrottledUntil;
+  }
+
+  private static markHdripThrottled(ms: number = HDRIP_THROTTLE_COOLDOWN_MS): void {
+    this.hdripThrottledUntil = Date.now() + ms;
+  }
+
+  /** 判断 play.php 返回是否为频控假直链（全零签名） */
+  private static isZeroSigUrl(url?: string): boolean {
+    return Boolean(url && HDRIP_ZERO_SIG_RE.test(url));
+  }
 
   /** 后台校验备用源后列表发生变化时通知订阅方（App.vue 刷新界面） */
   static onChannelsUpdated(listener: (channels: LiveChannel[]) => void): () => void {
@@ -587,25 +604,36 @@ export class LiveTvService {
       }
     }
 
+    // hd.rip 限流冷却期：完全不发 play.php 请求（重试只会延长封禁），
+    // 走下面的旧直链 / 备用源容灾
+    const hdripSkipNetwork = this.isHdripThrottled();
+
     let playData: any = null;
 
     try {
-      if (typeof window !== 'undefined' && window.electronAPI?.getLiveStream) {
+      if (hdripSkipNetwork) {
+        // 冷却期内跳过一切 hd.rip 请求
+      } else if (typeof window !== 'undefined' && window.electronAPI?.getLiveStream) {
         const res = await window.electronAPI.getLiveStream(channelId);
         if (res && res.success && res.data && res.data.url) {
           playData = res.data;
         } else {
-          // 如果主进程 IPC 返回失败，renderer 本地二次尝试 fetch 直连兜底
-          try {
-            const fRes = await fetch(`https://hd.rip/api/play.php?id=${channelId}`, {
-              headers: { 'Accept': 'application/json' },
-              credentials: 'include'
-            });
-            if (fRes.ok) {
-              const j = await fRes.json();
-              if (j && j.url) playData = j;
-            }
-          } catch (e) {}
+          // 主进程已判定限流 → 本地同步冷却，不再二次请求
+          if (res && res.throttled) {
+            this.markHdripThrottled();
+          } else {
+            // 如果主进程 IPC 返回失败，renderer 本地二次尝试 fetch 直连兜底
+            try {
+              const fRes = await fetch(`https://hd.rip/api/play.php?id=${channelId}`, {
+                headers: { 'Accept': 'application/json' },
+                credentials: 'include'
+              });
+              if (fRes.ok) {
+                const j = await fRes.json();
+                if (j && j.url) playData = j;
+              }
+            } catch (e) {}
+          }
         }
       } else if (Capacitor.isNativePlatform()) {
         const headers: Record<string, string> = {
@@ -625,7 +653,11 @@ export class LiveTvService {
           try { data = JSON.parse(data); } catch (e) {}
         }
 
-        if (res.status === 403 || res.status === 404 || !data || !data.url || data.error === 'no_session') {
+        if (res.status === 429 || data && data.error === 'too_many_requests' || this.isZeroSigUrl(data && data.url)) {
+          // 触发频控：进入冷却，不再重试
+          this.markHdripThrottled();
+          data = null;
+        } else if (res.status === 403 || res.status === 404 || !data || !data.url || data.error === 'no_session') {
           // 重新握手获取 cookie 并重试
           await this.handshake();
           if (this.androidCookie) headers['Cookie'] = this.androidCookie;
@@ -663,11 +695,23 @@ export class LiveTvService {
           credentials: 'include'
         });
         if (res.ok) {
-          playData = await res.json();
+          const j = await res.json();
+          if (j && j.error === 'too_many_requests' || this.isZeroSigUrl(j && j.url)) {
+            this.markHdripThrottled();
+          } else {
+            playData = j;
+          }
         }
       }
     } catch (err) {
       console.error(`[LiveTvService] 抓取频道 ${channelId} 直链失败:`, err);
+    }
+
+    if (playData && playData.url && this.isZeroSigUrl(playData.rawUrl || playData.url)) {
+      // 双保险：主进程漏判时在渲染层兜底识别全零假签名
+      console.warn('[LiveTvService] hd.rip 返回全零假签名（IP 被限流），进入冷却');
+      this.markHdripThrottled();
+      playData = null;
     }
 
     if (playData && playData.url) {
@@ -695,8 +739,8 @@ export class LiveTvService {
       return this.proxyIfNeeded(rawUrl);
     }
 
-    // 若获取失败但有旧的可用直链，作为兜底返回
-    if (cached && cached.playUrl && !isLocalProxyUrl(cached.playUrl)) {
+    // 若获取失败但有旧的可用直链，作为兜底返回（限流冷却中的强制刷新除外——旧直链必然已被封禁）
+    if (cached && cached.playUrl && !isLocalProxyUrl(cached.playUrl) && !hdripSkipNetwork) {
       return this.proxyIfNeeded(cached.playUrl);
     }
 
@@ -709,6 +753,10 @@ export class LiveTvService {
           return await this.proxyIfNeeded(backupUrl);
         } catch (e) {}
       }
+    }
+
+    if (this.isHdripThrottled()) {
+      throw new Error('hd.rip 直播源限流冷却中（约 2 分钟），请稍后重试，或先播放「备用源」分类的频道');
     }
 
     throw new Error(`无法获取频道 [${channelId}] 直链，请检查网络或稍后重试`);

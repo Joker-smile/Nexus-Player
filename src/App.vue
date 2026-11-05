@@ -863,7 +863,7 @@ const playLiveChannel = async (channel: LiveChannel) => {
   } catch (err: any) {
     console.warn('播放直播频道暂时不可用:', err);
     switchingChannelId.value = null;
-    showToast(`⚠️ 频道 [${channel.name}] 连接超时，请切换其他频道或重试`);
+    showToast(`⚠️ ${err?.message || `频道 [${channel.name}] 连接超时，请切换其他频道或重试`}`, 3500);
   }
 };
 
@@ -891,7 +891,7 @@ const handleRefreshLiveStream = async () => {
     showToast(`✅ 直链刷新成功`, 2000);
   } catch (err: any) {
     console.error('[Live] 强制刷新直链失败:', err);
-    showToast(`❌ 刷新直链失败，请稍后重试`, 3000);
+    showToast(`❌ ${err?.message || '刷新直链失败，请稍后重试'}`, 3500);
   }
 };
 
