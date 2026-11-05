@@ -147,7 +147,7 @@ export function m3uEntryToChannel(
 }
 
 /** 频道名归一化键（跨源去重用） */
-export function channelKey(name: string): string {
+function channelKey(name: string): string {
   return normalizeTitle(name);
 }
 

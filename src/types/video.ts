@@ -23,8 +23,3 @@ export interface VideoDetail {
   updateTime?: string;// 最近更新时间（如 "10:30" / "2026-08-07"）
   lines: VideoSourceLine[]; // 多线路剧集列表
 }
-
-export interface SearchFilter {
-  keyword: string;
-  type?: string;
-}

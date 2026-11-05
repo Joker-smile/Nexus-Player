@@ -13,7 +13,7 @@
     "test": "vitest",
     "test:run": "vitest run",
     "electron:dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
-    "build:win": "node -e \"try{require('child_process').execSync('taskkill /F /IM NexusPlayer.exe /T 2>nul')}catch(e){}\" && vite build && electron-builder --win portable dir",
+    "build:win": "node -e \"try{require('child_process').execSync('taskkill /F /IM NexusPlayer.exe /T 2>nul')}catch(e){}\" && vite build && node scripts/build-win.js",
     "build:mac": "vite build && electron-builder --mac zip dmg dir",
     "build:all": "vite build && electron-builder --win portable dir --mac zip dmg dir",
     "cap:sync": "vite build && pnpm exec cap sync android",
@@ -24,7 +24,6 @@
     "productName": "NexusPlayer",
     "compression": "maximum",
     "afterPack": "./scripts/afterPack.js",
-    "electronDist": "node_modules/electron/dist",
     "directories": {
       "output": "release"
     },

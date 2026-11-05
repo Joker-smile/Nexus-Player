@@ -1,7 +1,7 @@
 /**
  * 封面加载失败时的内联占位图，避免第三方图床防盗链导致裂图。
  */
-export const FALLBACK_COVER =
+const FALLBACK_COVER =
   'data:image/svg+xml;charset=utf-8,' +
   encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400" viewBox="0 0 300 400">

@@ -15,7 +15,7 @@ export interface SSDPPlugin {
 
 const SSDP = registerPlugin<SSDPPlugin>('SSDP');
 
-export class DlnaService {
+class DlnaService {
   private devices = new Map<string, DlnaDevice>();
   private listeners: ((devices: DlnaDevice[]) => void)[] = [];
 
