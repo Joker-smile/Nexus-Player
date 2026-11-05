@@ -28,14 +28,27 @@ export class LiveTvService {
   private static isInitialized = false;
   private static channelListeners: ((channels: LiveChannel[]) => void)[] = [];
   private static hdripThrottledUntil = 0;
+  private static hdripThrottleStreak = 0;
 
   /** hd.rip 是否处于限流冷却期（播放器可据此提示用户稍后再试） */
   static isHdripThrottled(): boolean {
     return Date.now() < this.hdripThrottledUntil;
   }
 
-  private static markHdripThrottled(ms: number = HDRIP_THROTTLE_COOLDOWN_MS): void {
+  /**
+   * 进入限流冷却。连续触发时逐次加长（2 → 4 → 8 → 10 分钟封顶）：
+   * 服务端封禁未解除时反复探测没有意义，只会延长封禁；
+   * 拿到有效直链时立即复位。
+   */
+  private static markHdripThrottled(): void {
+    this.hdripThrottleStreak++;
+    const ms = Math.min(HDRIP_THROTTLE_COOLDOWN_MS * 2 ** (this.hdripThrottleStreak - 1), 600000);
     this.hdripThrottledUntil = Date.now() + ms;
+  }
+
+  private static resetHdripThrottle(): void {
+    this.hdripThrottleStreak = 0;
+    this.hdripThrottledUntil = 0;
   }
 
   /** 判断 play.php 返回是否为频控假直链（全零签名） */
@@ -717,6 +730,8 @@ export class LiveTvService {
     if (playData && playData.url) {
       const rawUrl: string = playData.url;
       const refUrl = playData.rawUrl || rawUrl;
+      // 拿到有效直链说明封禁已解除，复位限流退避
+      this.resetHdripThrottle();
       // 解析签名过期时间戳 &e=...
       let expiresAt = nowSec + (playData.sig_ttl || 86400);
       const match = refUrl.match(/[?&]e=(\d+)/);

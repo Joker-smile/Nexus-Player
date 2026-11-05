@@ -583,6 +583,8 @@ const liveStreamVersion = ref(0);
 const toastMessage = ref('');
 let toastTimer: any = null;
 const showToast = (msg: string, duration: number = 3500) => {
+  // 相同内容 15 秒内只弹一次，避免连点频道时提示刷屏
+  if (msg === toastMessage.value && toastTimer) return;
   toastMessage.value = msg;
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
@@ -863,7 +865,7 @@ const playLiveChannel = async (channel: LiveChannel) => {
   } catch (err: any) {
     console.warn('播放直播频道暂时不可用:', err);
     switchingChannelId.value = null;
-    showToast(`⚠️ ${err?.message || `频道 [${channel.name}] 连接超时，请切换其他频道或重试`}`, 3500);
+    showLiveErrorToast(`⚠️ ${err?.message || `频道 [${channel.name}] 连接超时，请切换其他频道或重试`}`);
   }
 };
 
@@ -874,6 +876,17 @@ const closeLivePlayer = () => {
   currentLiveChannel.value = null;
   currentEpisodeUrl.value = '';
   savePlayingState();
+};
+
+// hd.rip 限流提示去重：每个冷却期（约 2 分钟）只弹一次，避免每次点频道都刷屏
+let lastHdripThrottleToastAt = 0;
+const showLiveErrorToast = (msg: string) => {
+  const now = Date.now();
+  if (msg.includes('限流')) {
+    if (now - lastHdripThrottleToastAt < 110000) return;
+    lastHdripThrottleToastAt = now;
+  }
+  showToast(msg, 3500);
 };
 
 // 自动或手动强制刷新频道直链
@@ -891,7 +904,7 @@ const handleRefreshLiveStream = async () => {
     showToast(`✅ 直链刷新成功`, 2000);
   } catch (err: any) {
     console.error('[Live] 强制刷新直链失败:', err);
-    showToast(`❌ ${err?.message || '刷新直链失败，请稍后重试'}`, 3500);
+    showLiveErrorToast(`❌ ${err?.message || '刷新直链失败，请稍后重试'}`);
   }
 };
 
