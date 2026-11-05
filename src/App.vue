@@ -340,7 +340,7 @@
                   <span
                     class="iptv-source-badge"
                     :class="{ 'is-backup': ch.sourceId && ch.sourceId !== 'hdrip' }"
-                    :title="ch.sourceId === 'hdrip' || !ch.sourceId ? 'hd.rip 主源' : `备用源：iptv-org ${ch.sourceLabel}`"
+                    :title="ch.sourceId === 'hdrip' || !ch.sourceId ? 'hd.rip 主源' : `备用源：${ch.sourceLabel}`"
                   >{{ ch.sourceLabel || 'hd.rip' }}</span>
                   <span class="iptv-sub-intro" v-if="ch.intro">{{ ch.intro }}</span>
                 </div>

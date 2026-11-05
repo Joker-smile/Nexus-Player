@@ -259,6 +259,9 @@ function pipeUpstream(req, res, targetUrl, redirectsLeft) {
     // 防盗链 CDN 通常要求 Referer 与资源自身同源；hd.rip 直链固定为其站点
     'Referer': isHdripHost ? 'https://hd.rip/' : `${u.protocol}//${u.host}/`
   };
+  // 透传 Range，可用性探测只需分片首包，避免下载完整视频分片
+  if (req.headers.range) headers['Range'] = req.headers.range;
+  if (req.headers['if-range']) headers['If-Range'] = req.headers['if-range'];
   if (isHdripHost && hdripSessionCookie) {
     headers['Cookie'] = hdripSessionCookie;
   }
@@ -334,6 +337,10 @@ function pipeUpstream(req, res, targetUrl, redirectsLeft) {
       // 直接透传音视频分片二进制流
       const respHeaders = { ...remoteRes.headers, 'access-control-allow-origin': '*' };
       res.writeHead(status, respHeaders);
+      // 客户端提前断开（如探测只读首包）时释放上游连接
+      res.on('close', () => {
+        if (!remoteRes.complete) remoteRes.destroy();
+      });
       remoteRes.pipe(res);
     }
   });

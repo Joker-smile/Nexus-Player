@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { LiveChannel } from '../../types/live';
 import {
+  BACKUP_LIVE_SOURCES,
   cleanChannelName,
+  firstPlaylistUri,
   isHlsStreamUrl,
   mergeLiveChannels,
   m3uEntryToChannel,
@@ -72,6 +74,18 @@ https://example.com/lotus/index.m3u8
     expect(entries[0].name).toBe('Lotus TV');
     expect(entries[0].group).toBe('General');
   });
+
+  it('过滤 Free-TV 的 Ⓖ 地域限制源，并清理 Ⓢ 画质标注', () => {
+    const text = `#EXTM3U
+#EXTINF:-1 tvg-name="NHK総合" group-title="日本 / Japan",NHK総合 (東京) Ⓖ
+https://example.com/nhk.m3u8
+#EXTINF:-1 tvg-name="EBS 1" group-title="Korea",EBS 1 Ⓢ
+https://example.com/ebs.m3u8
+`;
+    const entries = parseM3U(text);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].name).toBe('EBS 1');
+  });
 });
 
 describe('translateChannelName', () => {
@@ -86,6 +100,47 @@ describe('translateChannelName', () => {
 
   it('未收录台名保持原文', () => {
     expect(translateChannelName('Some Unknown TV')).toBe('Some Unknown TV');
+  });
+
+  it('日文与韩文台名翻译为中文', () => {
+    expect(translateChannelName('NHK総合 (東京)')).toBe('NHK 综合台');
+    expect(translateChannelName('日本テレビ')).toBe('日本电视台');
+    expect(translateChannelName('テレビ東京')).toBe('东京电视台');
+    expect(translateChannelName('ウェザーニュースLiVE')).toBe('气象新闻台');
+    expect(translateChannelName('ショップチャンネル')).toBe('购物频道');
+    expect(translateChannelName('Shop Channel')).toBe('购物频道');
+    expect(translateChannelName('Arirang TV')).toBe('阿里郎电视台');
+    expect(translateChannelName('SBS TV')).toBe('SBS 电视台');
+    expect(translateChannelName('TV Chosun 2')).toBe('TV 朝鲜 2');
+    expect(translateChannelName('CJ OnStyle+')).toBe('CJ OnStyle+ 购物');
+  });
+});
+
+describe('BACKUP_LIVE_SOURCES', () => {
+  it('仅覆盖港澳台日韩，不含中国大陆源', () => {
+    const labels = BACKUP_LIVE_SOURCES.map(s => s.label);
+    expect(labels).toHaveLength(7);
+    expect(new Set(labels)).toEqual(new Set(['香港', '台湾', '澳门', '日本', '韩国']));
+    for (const source of BACKUP_LIVE_SOURCES) {
+      expect(source.url).not.toMatch(/countries\/(cn|zh)\.m3u/);
+      expect(source.mirror).toBeTruthy();
+    }
+    expect(BACKUP_LIVE_SOURCES.filter(s => s.label === '日本')).toHaveLength(2);
+    expect(BACKUP_LIVE_SOURCES.filter(s => s.label === '韩国')).toHaveLength(2);
+  });
+});
+
+describe('firstPlaylistUri', () => {
+  it('取第一条非注释行并补全相对路径', () => {
+    const text = `#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=800000
+chunklist_720.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=400000
+chunklist_360.m3u8
+`;
+    expect(firstPlaylistUri(text, 'https://a.com/live/master.m3u8')).toBe('https://a.com/live/chunklist_720.m3u8');
+    expect(firstPlaylistUri('#EXTM3U\nhttps://b.com/x.m3u8', 'https://a.com/m.m3u8')).toBe('https://b.com/x.m3u8');
+    expect(firstPlaylistUri('#EXTM3U\n#EXT-X-ENDLIST', 'https://a.com/m.m3u8')).toBe('');
   });
 });
 

@@ -1,15 +1,15 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { LiveChannel } from '../types/live';
 import { detectCategory } from '../utils/live';
-import { BACKUP_LIVE_SOURCES, m3uEntryToChannel, mergeLiveChannels, parseM3U, type LiveSourceConfig } from '../utils/m3u';
+import { BACKUP_LIVE_SOURCES, firstPlaylistUri, m3uEntryToChannel, mergeLiveChannels, parseM3U, type LiveSourceConfig } from '../utils/m3u';
 
 const CHANNELS_CACHE_KEY = 'NEXUS_HDRIP_CHANNELS';
 const STREAM_CACHE_KEY = 'NEXUS_HDRIP_STREAMS';
 const PROBE_CACHE_KEY = 'NEXUS_BACKUP_STREAM_PROBE';
 const CHANNELS_CACHE_TTL = 1000 * 60 * 60 * 6; // 6 小时自动更新频道列表
 const PROBE_CACHE_TTL = 1000 * 60 * 60 * 6;    // 备用源可用性结果缓存 6 小时
-const PROBE_TIMEOUT_MS = 5000;
-const PROBE_CONCURRENCY = 6;
+const PROBE_TIMEOUT_MS = 6000;
+const PROBE_CONCURRENCY = 10;
 
 interface StreamCacheItem {
   playUrl: string;
@@ -233,7 +233,7 @@ export class LiveTvService {
       return channel;
     });
 
-    // 备用源（iptv-org 港澳台）与主源合并：主源优先、来源可区分、同名频道互为容灾
+    // 备用源（iptv-org / Free-TV 港澳台日韩）与主源合并：主源优先、来源可区分、同名频道互为容灾
     const backups = await this.loadBackupSources();
     const merged = mergeLiveChannels(formatted, backups);
 
@@ -268,7 +268,7 @@ export class LiveTvService {
     return merged;
   }
 
-  /** 拉取全部备用 m3u 直播源（仅港澳台），单源失败不影响其他源 */
+  /** 拉取全部备用 m3u 直播源（仅港澳台日韩），单源失败不影响其他源 */
   private static async loadBackupSources(): Promise<{ source: LiveSourceConfig; channels: LiveChannel[] }[]> {
     const results = await Promise.all(
       BACKUP_LIVE_SOURCES.map(async (source, sourceIdx) => {
@@ -365,19 +365,46 @@ export class LiveTvService {
     await Promise.all(workers);
   }
 
-  /** 探测单个 m3u8 是否可拉取（桌面端走本地代理，与真实播放链路一致） */
+  /**
+   * 探测单个备用流是否真实可播：
+   * 1. 拉取 master 清单
+   * 2. 若是多码率清单，继续拉取第一条子清单
+   * 3. 再拉取第一个分片的前 2KB（Range）
+   *
+   * 只检查清单会误判：部分 CDN（如 amagi）清单 200 但分片 403，
+   * 真正点开仍会转圈，因此必须验证到分片。
+   */
   private static async probeStreamUrl(rawUrl: string): Promise<boolean> {
+    const manifest = await this.probeRequestText(rawUrl);
+    if (!manifest || !manifest.includes('#EXTM3U')) return false;
+
+    let playlistUrl = rawUrl;
+    let playlistText = manifest;
+    if (/#EXT-X-STREAM-INF/i.test(playlistText)) {
+      const variantUrl = firstPlaylistUri(playlistText, rawUrl);
+      if (!variantUrl) return false;
+      const variantText = await this.probeRequestText(variantUrl);
+      if (!variantText) return false;
+      playlistUrl = variantUrl;
+      playlistText = variantText;
+    }
+
+    if (!/#EXTINF|#EXT-X-TARGETDURATION/i.test(playlistText)) return false;
+
+    const segmentUrl = firstPlaylistUri(playlistText, playlistUrl);
+    if (!segmentUrl) return false;
+    return this.probeSegment(segmentUrl);
+  }
+
+  /** 探测阶段读取文本资源（与真实播放使用同一代理链路） */
+  private static async probeRequestText(rawUrl: string): Promise<string | null> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
     try {
       if (typeof window !== 'undefined' && window.electronAPI?.getLiveStreamProxyUrl) {
         const proxied = await window.electronAPI.getLiveStreamProxyUrl(rawUrl);
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-        try {
-          const res = await fetch(proxied, { signal: controller.signal });
-          return res.ok;
-        } finally {
-          clearTimeout(timer);
-        }
+        const res = await fetch(proxied, { signal: controller.signal });
+        return res.ok ? await res.text() : null;
       }
 
       if (Capacitor.isNativePlatform()) {
@@ -387,21 +414,67 @@ export class LiveTvService {
           connectTimeout: PROBE_TIMEOUT_MS,
           readTimeout: PROBE_TIMEOUT_MS,
         });
+        return res.status >= 200 && res.status < 400 ? String(res.data ?? '') : null;
+      }
+
+      const isDev = Boolean(import.meta.env.DEV);
+      const url = isDev ? '/api/proxy?url=' + encodeURIComponent(rawUrl) : rawUrl;
+      const res = await fetch(url, { signal: controller.signal });
+      return res.ok ? await res.text() : null;
+    } catch (e) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** 拉取分片首包即断开，确认 CDN 不返回 403/404（避免白转圈） */
+  private static async probeSegment(rawUrl: string): Promise<boolean> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+    try {
+      if (typeof window !== 'undefined' && window.electronAPI?.getLiveStreamProxyUrl) {
+        const proxied = await window.electronAPI.getLiveStreamProxyUrl(rawUrl);
+        const res = await fetch(proxied, {
+          signal: controller.signal,
+          headers: { Range: 'bytes=0-2047' },
+        });
+        return res.ok ? await this.consumeFirstChunk(res) : false;
+      }
+
+      if (Capacitor.isNativePlatform()) {
+        const res = await CapacitorHttp.get({
+          url: rawUrl,
+          headers: { 'Accept': '*/*', 'Range': 'bytes=0-2047' },
+          connectTimeout: PROBE_TIMEOUT_MS,
+          readTimeout: PROBE_TIMEOUT_MS,
+        });
         return res.status >= 200 && res.status < 400;
       }
 
       const isDev = Boolean(import.meta.env.DEV);
       const url = isDev ? '/api/proxy?url=' + encodeURIComponent(rawUrl) : rawUrl;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-      try {
-        const res = await fetch(url, { signal: controller.signal });
-        return res.ok;
-      } finally {
-        clearTimeout(timer);
-      }
+      // dev 走同源代理可以带 Range；生产 Web 直连 CDN 时不带，避免触发 CORS 预检被误判为不可用
+      const init: RequestInit = { signal: controller.signal };
+      if (isDev) init.headers = { Range: 'bytes=0-2047' };
+      const res = await fetch(url, init);
+      return res.ok ? await this.consumeFirstChunk(res) : false;
     } catch (e) {
       return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** 读取首个数据块后立即取消，避免把整个分片下载完 */
+  private static async consumeFirstChunk(res: Response): Promise<boolean> {
+    const reader = res.body?.getReader();
+    if (!reader) return true;
+    try {
+      const { value } = await reader.read();
+      return Boolean(value && value.byteLength > 0);
+    } finally {
+      try { await reader.cancel(); } catch (e) {}
     }
   }
 

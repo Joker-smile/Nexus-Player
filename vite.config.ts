@@ -69,6 +69,9 @@ export default defineConfig({
             } else {
               headers['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
             }
+            if (req.headers['range']) {
+              headers['Range'] = req.headers['range'] as string;
+            }
 
             const response = await fetch(targetUrl, {
               method: req.method,

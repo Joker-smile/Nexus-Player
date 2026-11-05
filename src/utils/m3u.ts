@@ -34,8 +34,9 @@ export function parseM3U(text: string): M3UEntry[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line.startsWith('#EXTINF')) continue;
-    // 地域限制频道（[Geo-blocked]）在境外必然 403/超时，直接跳过
-    if (line.includes('[Geo-blocked]')) continue;
+    // 地域限制频道在境外必然 403/超时，直接跳过：
+    // iptv-org 用 [Geo-blocked] 标注，Free-TV 用 Ⓖ 标注
+    if (line.includes('[Geo-blocked]') || line.includes('Ⓖ')) continue;
 
     // 名称在最后一个「引号外」的逗号之后：
     // 部分源带 http-user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) ..."，
@@ -85,6 +86,7 @@ export function cleanChannelName(raw: string): string {
   return raw
     .replace(/\((?:\d{3,4}[pi])\)/gi, '')      // (1080p) (576i)
     .replace(/\[(?:[^\]]{0,24})\]/g, '')        // [Geo-blocked] [Not 24/7]
+    .replace(/[ⒼⓈⓎ]/g, '')                     // Free-TV 的 GeoIP / SD / YouTube 标记
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -163,6 +165,91 @@ const ZH_CHANNEL_NAMES: Record<string, string> = {
   'tdmoumun': '澳视澳门台',
   'tdmsports': '澳视体育台',
   'tdmmacausatellite': '澳视卫星台',
+  // 日本（iptv-org）
+  'cgntvjapan': 'CGNTV 日本',
+  'gstv': 'GSTV 购物',
+  'mnbworld': 'MNB 世界频道',
+  'nhkgeneraltvjojgdtv': 'NHK 综合台',
+  'nippontv': '日本电视台',
+  'qvc': 'QVC 购物',
+  'qvc(japan)': 'QVC 购物',
+  'shopchannel': '购物频道',
+  'tvtokyo': '东京电视台',
+  'weathernews': '气象新闻台',
+  // 日本（Free-TV 日文台名）
+  'nhk総合(東京)': 'NHK 综合台',
+  '日本テレビ': '日本电视台',
+  'テレビ朝日': '朝日电视台',
+  'tbsテレビ': 'TBS 电视台',
+  'テレビ東京': '东京电视台',
+  'フジテレビ': '富士电视台',
+  'ショップチャンネル': '购物频道',
+  'nhkworldjapan': 'NHK 世界频道',
+  'ウェザーニュースlive': '气象新闻台',
+  'tokyomxチャンネル': 'TOKYO MX',
+  '日テレnews': '日本电视台新闻',
+  'fnnプライムオンライン': '富士新闻网',
+  'mbsニュース': '每日放送新闻',
+  // 韩国
+  'abn': 'ABN 安东放送',
+  'arirang': '阿里郎电视台',
+  'arirangtv': '阿里郎电视台',
+  'arirangtvhd': '阿里郎电视台 HD',
+  'arirangradio': '阿里郎电台',
+  'bbstv(southkorea)': 'BBS 佛教电视台',
+  'btntv(southkorea)': 'BTN 佛教电视台',
+  'cjbtv': 'CJB 清州电视台',
+  'cjonstyle': 'CJ OnStyle 购物',
+  'cjonstyle+': 'CJ OnStyle+ 购物',
+  'ebs1': 'EBS 1 教育台',
+  'ebs1tv': 'EBS 1 教育台',
+  'ebs2': 'EBS 2 教育台',
+  'ebs2tv': 'EBS 2 教育台',
+  'ebsenglish': 'EBS 英语台',
+  'ebskids': 'EBS 少儿台',
+  'ebsplus1': 'EBS Plus 1',
+  'ebsplus2': 'EBS Plus 2',
+  'fgtv(southkorea)': 'FGTV',
+  'g1tv': 'G1 江原电视台',
+  'gongyounghomeshopping': '公营家庭购物',
+  'goodtv(southkorea)': '好消息电视台（韩国）',
+  'gsmyshop': 'GS My Shop 购物',
+  'gsshop': 'GS Shop 购物',
+  'gugaktv': '国乐电视台',
+  'gugbangtv': 'Gugbang TV',
+  'home&shopping': 'Home & Shopping 购物',
+  'hyundaihomeshopping': '现代家庭购物',
+  'hyundaihomeshopping+shop': '现代家庭购物 + Shop',
+  'jibstv': 'JIBS 济州电视台',
+  'jtvtv': 'JTV 全州电视台',
+  'kshopping': 'K 购物',
+  'kbctv': 'KBC 光州电视台',
+  'kctv': 'KCTV 光州',
+  'knntv': 'KNN 釜山电视台',
+  'ktv(southkorea)': 'KTV 韩国放送',
+  'lottehomeshopping': '乐天家庭购物',
+  'lotteonetv': '乐天 OneTV 购物',
+  'mbcgyeongnamtv': 'MBC 庆南',
+  'mtn': 'MTN 购物',
+  'nationalassemblytv': '韩国国会电视台',
+  'nbs': 'NBS 电视台',
+  'nhtv': 'NHTV 农协电视台',
+  'nshomeshopping': 'NS 家庭购物',
+  'nsshop+': 'NS Shop+ 购物',
+  'obstv': 'OBS 京仁电视台',
+  'oun': '韩国放送通信大学',
+  'rtv(southkorea)': 'RTV 韩国',
+  'rutctv': 'RUTC TV',
+  'sbstv': 'SBS 电视台',
+  'shinsegaetvshopping': '新世界电视购物',
+  'shoppingnt': 'Shopping NT 购物',
+  'tbstv': '大邱 TBS',
+  'tjbtv': 'TJB 大田电视台',
+  'tvchosun': 'TV 朝鲜',
+  'tvchosun2': 'TV 朝鲜 2',
+  'ubctv': 'UBC 蔚山电视台',
+  'wshopping': 'W 购物',
+  'ytn': 'YTN 新闻台',
 };
 
 /** 英文台名转中文（未收录时原样返回） */
@@ -181,7 +268,7 @@ export interface LiveSourceConfig {
   mirror?: string;
 }
 
-/** 内置备用源：仅港澳台（iptv-org 按国家分列表，天然不含大陆频道） */
+/** 内置备用源：仅港澳台日韩（iptv-org / Free-TV 按国家分列表，天然不含大陆频道） */
 export const BACKUP_LIVE_SOURCES: LiveSourceConfig[] = [
   {
     id: 'iptvorg-hk',
@@ -203,6 +290,35 @@ export const BACKUP_LIVE_SOURCES: LiveSourceConfig[] = [
     type: 'm3u',
     url: 'https://iptv-org.github.io/iptv/countries/mo.m3u',
     mirror: 'https://cdn.jsdelivr.net/gh/iptv-org/iptv@master/streams/mo.m3u',
+  },
+  {
+    id: 'iptvorg-jp',
+    label: '日本',
+    type: 'm3u',
+    url: 'https://iptv-org.github.io/iptv/countries/jp.m3u',
+    mirror: 'https://cdn.jsdelivr.net/gh/iptv-org/iptv@master/streams/jp.m3u',
+  },
+  {
+    id: 'freetv-jp',
+    label: '日本',
+    type: 'm3u',
+    // Free-TV 的 raw.githubusercontent 在国内常被阻断，优先走 jsDelivr 镜像
+    url: 'https://cdn.jsdelivr.net/gh/Free-TV/IPTV@master/playlists/playlist_japan.m3u8',
+    mirror: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_japan.m3u8',
+  },
+  {
+    id: 'iptvorg-kr',
+    label: '韩国',
+    type: 'm3u',
+    url: 'https://iptv-org.github.io/iptv/countries/kr.m3u',
+    mirror: 'https://cdn.jsdelivr.net/gh/iptv-org/iptv@master/streams/kr.m3u',
+  },
+  {
+    id: 'freetv-kr',
+    label: '韩国',
+    type: 'm3u',
+    url: 'https://cdn.jsdelivr.net/gh/Free-TV/IPTV@master/playlists/playlist_korea.m3u8',
+    mirror: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_korea.m3u8',
   },
 ];
 
@@ -231,6 +347,23 @@ export function m3uEntryToChannel(
 /** 频道名归一化键（跨源去重用） */
 function channelKey(name: string): string {
   return normalizeTitle(name);
+}
+
+/**
+ * 从 m3u8 文本中取出第一条非注释行（变体清单 / 分片地址），
+ * 并以 baseUrl 为基准补全相对路径。用于可用性深度探测。
+ */
+export function firstPlaylistUri(text: string, baseUrl: string): string {
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    try {
+      return new URL(line, baseUrl).toString();
+    } catch (e) {
+      return '';
+    }
+  }
+  return '';
 }
 
 /**
