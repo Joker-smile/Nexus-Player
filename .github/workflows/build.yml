@@ -50,6 +50,7 @@ jobs:
           name: windows
           path: release/*.exe
           if-no-files-found: error
+          retention-days: 1
 
   build-macos:
     needs: verify
@@ -73,6 +74,7 @@ jobs:
           name: macos
           path: release/*.dmg
           if-no-files-found: error
+          retention-days: 1
 
   build-android:
     needs: verify
@@ -123,6 +125,7 @@ jobs:
           name: android
           path: apks/*.apk
           if-no-files-found: error
+          retention-days: 1
 
   release:
     needs: [build-windows, build-macos, build-android]
@@ -197,3 +200,24 @@ jobs:
           files: artifacts/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # 发布结束后删除全部中间产物：安装包已作为 Release 资产永久保存，
+  # artifact 不再占用 Actions 存储配额（免费额度仅 500MB，默认 90 天保留曾把它撑爆）
+  cleanup-artifacts:
+    needs: [release]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/artifacts" --paginate --jq '.artifacts[].id' > /tmp/ids.txt || true
+          COUNT=$(wc -l < /tmp/ids.txt | tr -d ' ')
+          echo "Deleting $COUNT artifacts..."
+          while read -r id; do
+            [ -n "$id" ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
+          done < /tmp/ids.txt
+          echo "done"

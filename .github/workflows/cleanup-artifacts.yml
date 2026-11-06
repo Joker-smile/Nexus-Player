@@ -1,0 +1,25 @@
+name: Cleanup Artifacts
+
+# 手动触发：删除仓库全部 Actions 中间产物，释放存储配额
+# （Release 安装包是永久资产，不受影响；仅清理 build.yml 的构建中间 artifact）
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete all artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/artifacts" --paginate --jq '.artifacts[].id' > /tmp/ids.txt || true
+          COUNT=$(wc -l < /tmp/ids.txt | tr -d ' ')
+          echo "Deleting $COUNT artifacts..."
+          while read -r id; do
+            [ -n "$id" ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
+          done < /tmp/ids.txt
+          echo "done"
