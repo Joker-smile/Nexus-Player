@@ -91,7 +91,7 @@ const props = defineProps<{
   liveChannelId?: number;
 }>();
 
-const emit = defineEmits(['close', 'ended', 'autoSwitchLine', 'switchLine', 'timeUpdate', 'refreshLiveStream', 'liveFailed']);
+const emit = defineEmits(['close', 'ended', 'autoSwitchLine', 'switchLine', 'timeUpdate', 'refreshLiveStream']);
 
 const artRef = ref<HTMLDivElement | null>(null);
 const currentQualityText = ref('加载中...');
@@ -448,9 +448,8 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
             } else {
               console.warn('HLS 网络致命异常，停止重试:', data.details);
               errorMessage.value = LiveTvService.isHdripThrottled()
-                ? 'hd.rip 直播源限流冷却中（约 2 分钟），可先播放「备用源」分类频道。'
+                ? 'hd.rip 直播源限流冷却中，请稍后重试或切换其他频道。'
                 : '直播源连接中断，请点击下方「刷新直链」或切换其他频道。';
-              emit('liveFailed');
               if (timeoutTimer) clearTimeout(timeoutTimer);
             }
           } else {
@@ -469,7 +468,6 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
               }, 1500);
             } else {
               errorMessage.value = '直播源连接中断，请点击下方按钮重新获取直链或切换其他频道。';
-              emit('liveFailed');
               if (timeoutTimer) clearTimeout(timeoutTimer);
             }
           } else {

@@ -1,15 +1,10 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { LiveChannel } from '../types/live';
 import { detectCategory } from '../utils/live';
-import { BACKUP_LIVE_SOURCES, firstPlaylistUri, m3uEntryToChannel, mergeLiveChannels, parseM3U, type LiveSourceConfig } from '../utils/m3u';
 
 const CHANNELS_CACHE_KEY = 'NEXUS_HDRIP_CHANNELS';
 const STREAM_CACHE_KEY = 'NEXUS_HDRIP_STREAMS';
-const PROBE_CACHE_KEY = 'NEXUS_BACKUP_STREAM_PROBE';
 const CHANNELS_CACHE_TTL = 1000 * 60 * 60 * 6; // 6 小时自动更新频道列表
-const PROBE_CACHE_TTL = 1000 * 60 * 60 * 2;    // 备用源可用性结果缓存 2 小时（免费流失效极快，过长会一直点到大死流）
-const PROBE_TIMEOUT_MS = 6000;
-const PROBE_CONCURRENCY = 10;
 const HDRIP_THROTTLE_COOLDOWN_MS = 120000;     // hd.rip 频控冷却期：冷却内不打 play.php
 const HDRIP_ZERO_SIG_RE = /[?&]s=0{16,}/;      // 全零假签名（IP 被频控时 play.php 仍返回 200）
 
@@ -26,7 +21,6 @@ export class LiveTvService {
   private static streamInflight = new Map<number, Promise<string>>();
   private static androidCookie: string = '';
   private static isInitialized = false;
-  private static channelListeners: ((channels: LiveChannel[]) => void)[] = [];
   private static hdripThrottledUntil = 0;
   private static hdripThrottleStreak = 0;
 
@@ -54,22 +48,6 @@ export class LiveTvService {
   /** 判断 play.php 返回是否为频控假直链（全零签名） */
   private static isZeroSigUrl(url?: string): boolean {
     return Boolean(url && HDRIP_ZERO_SIG_RE.test(url));
-  }
-
-  /** 后台校验备用源后列表发生变化时通知订阅方（App.vue 刷新界面） */
-  static onChannelsUpdated(listener: (channels: LiveChannel[]) => void): () => void {
-    this.channelListeners.push(listener);
-    return () => {
-      this.channelListeners = this.channelListeners.filter(fn => fn !== listener);
-    };
-  }
-
-  private static notifyChannelsUpdated(channels: LiveChannel[]): void {
-    for (const fn of this.channelListeners) {
-      try {
-        fn(channels);
-      } catch (e) {}
-    }
   }
 
   /**
@@ -147,7 +125,7 @@ export class LiveTvService {
   }
 
   /**
-   * 获取所有电视直播频道列表
+   * 获取所有电视直播频道列表（hd.rip 主源）
    */
   static async getChannels(forceRefresh: boolean = false): Promise<LiveChannel[]> {
     if (!forceRefresh && this.cachedChannels.length > 0) {
@@ -162,13 +140,7 @@ export class LiveTvService {
           const parsed = JSON.parse(localData);
           if (parsed && Array.isArray(parsed.channels) && parsed.channels.length > 0) {
             if (Date.now() - (parsed.savedAt || 0) < CHANNELS_CACHE_TTL) {
-              this.cachedChannels = parsed.channels.map((c: any) => ({
-                ...c,
-                // 备用源频道固定归入「备用源」，不参与关键词重新分类
-                category: c.sourceId && c.sourceId !== 'hdrip'
-                  ? '备用源'
-                  : detectCategory(c.name || '', c.intro || '')
-              }));
+              this.cachedChannels = this.normalizeChannels(parsed.channels);
               return this.cachedChannels;
             }
           }
@@ -243,38 +215,17 @@ export class LiveTvService {
       console.error('[LiveTvService] 拉取 hd.rip 频道列表失败:', err);
     }
 
-    if (rawChannels.length === 0) {
-      console.warn('[LiveTvService] hd.rip 主源无返回，尝试备用源...');
-    }
-
     // hd.rip 主源频道格式化并自动分类
-    const formatted: LiveChannel[] = rawChannels.map((item: any) => {
-      const channel: LiveChannel = {
-        id: item.id,
-        name: item.name ? item.name.trim() : `频道 ${item.id}`,
-        codec: item.codec || '',
-        ok: item.ok ?? 1,
-        logo: item.logo ? (item.logo.startsWith('http') ? item.logo : `https://hd.rip${item.logo}`) : '',
-        intro: item.intro || '',
-        category: detectCategory(item.name || '', item.intro || ''),
-        sourceId: 'hdrip',
-        sourceLabel: 'hd.rip',
-      };
-      return channel;
-    });
+    const formatted: LiveChannel[] = this.normalizeChannels(rawChannels);
 
-    // 备用源（iptv-org / Free-TV 港澳台日韩）与主源合并：主源优先、来源可区分、同名频道互为容灾
-    const backups = await this.loadBackupSources();
-    const merged = mergeLiveChannels(formatted, backups);
-
-    if (merged.length === 0) {
-      // 主源与备源全部失败：降级返回本地旧缓存
+    if (formatted.length === 0) {
+      // 主源无返回：降级返回本地旧缓存
       try {
         const localData = localStorage.getItem(CHANNELS_CACHE_KEY);
         if (localData) {
           const parsed = JSON.parse(localData);
           if (parsed && Array.isArray(parsed.channels)) {
-            this.cachedChannels = parsed.channels;
+            this.cachedChannels = this.normalizeChannels(parsed.channels);
             return this.cachedChannels;
           }
         }
@@ -282,314 +233,31 @@ export class LiveTvService {
       return [];
     }
 
-    this.cachedChannels = merged;
+    this.cachedChannels = formatted;
 
     try {
       localStorage.setItem(CHANNELS_CACHE_KEY, JSON.stringify({
         savedAt: Date.now(),
-        channels: merged
+        channels: formatted
       }));
     } catch (e) {}
 
-    // 后台探测备用源直链可用性，剔除失效频道后自动通知界面刷新
-    // （不阻塞列表首屏，探测走与真实播放相同的代理链路）
-    void this.validateBackupChannels(merged);
-
-    return merged;
+    return formatted;
   }
 
-  /** 拉取全部备用 m3u 直播源（仅港澳台日韩），单源失败不影响其他源 */
-  private static async loadBackupSources(): Promise<{ source: LiveSourceConfig; channels: LiveChannel[] }[]> {
-    const results = await Promise.all(
-      BACKUP_LIVE_SOURCES.map(async (source, sourceIdx) => {
-        const channels = await this.loadM3USource(source, sourceIdx);
-        if (channels.length > 0) {
-          console.log(`[LiveTvService] 备用源 ${source.label} 载入 ${channels.length} 个频道`);
-        }
-        return { source, channels };
-      })
-    );
-    return results.filter(r => r.channels.length > 0);
-  }
-
-  /** 拉取单个 m3u 播放列表，主地址失败自动切换镜像 CDN */
-  private static async loadM3USource(source: LiveSourceConfig, sourceIdx: number): Promise<LiveChannel[]> {
-    const urls = [source.url, source.mirror].filter(Boolean) as string[];
-    const idBase = (sourceIdx + 1) * 100000;
-
-    for (const url of urls) {
-      try {
-        const text = await this.fetchText(url);
-        const entries = parseM3U(text);
-        if (entries.length > 0) {
-          return entries.map((entry, i) => m3uEntryToChannel(entry, source, idBase + i));
-        }
-      } catch (e) {
-        console.warn(`[LiveTvService] 备用源 ${source.label} 拉取失败 (${url}):`, e);
-      }
-    }
-    return [];
-  }
-
-  /**
-   * 后台校验备用源频道可用性：
-   * iptv-org 列表里存在大量失效/地域限制的流（实测仅约 1/5 可播），
-   * 这里用与真实播放相同的链路逐一探测 m3u8 清单，剔除失效频道并写回缓存。
-   */
-  private static async validateBackupChannels(channels: LiveChannel[]): Promise<void> {
-    const backupChannels = channels.filter(c => c.sourceId && c.sourceId !== 'hdrip' && c.playUrl);
-    if (backupChannels.length === 0) return;
-
-    const cache = this.loadProbeCache();
-    const now = Date.now();
-    const pending = backupChannels.filter(c => {
-      const hit = cache[c.playUrl!];
-      return !hit || now - hit.at > PROBE_CACHE_TTL;
-    });
-
-    await this.runWithConcurrency(pending, PROBE_CONCURRENCY, async (channel) => {
-      const ok = await this.probeStreamUrl(channel.playUrl!);
-      cache[channel.playUrl!] = { ok, at: Date.now() };
-    });
-    this.saveProbeCache(cache);
-
-    const alive = channels.filter(c => {
-      if (!c.sourceId || c.sourceId === 'hdrip') return true;
-      if (!c.playUrl) return false;
-      const hit = cache[c.playUrl];
-      return !hit || hit.ok;
-    });
-
-    // 安全阀：本地网络异常导致备用源全灭时保留原列表，避免把可用频道误删
-    const aliveBackupCount = alive.filter(c => c.sourceId && c.sourceId !== 'hdrip').length;
-    if (backupChannels.length >= 3 && aliveBackupCount === 0) return;
-
-    if (alive.length === channels.length) return;
-
-    console.log(`[LiveTvService] 备用源校验完成：${backupChannels.length} → ${aliveBackupCount} 个可用频道`);
-    this.cachedChannels = alive;
-    try {
-      localStorage.setItem(CHANNELS_CACHE_KEY, JSON.stringify({
-        savedAt: Date.now(),
-        channels: alive
+  /** 统一格式化 hd.rip 频道，并清理旧版本缓存中可能残留的备用源频道 */
+  private static normalizeChannels(rawChannels: any[]): LiveChannel[] {
+    return rawChannels
+      .filter((item: any) => !item.sourceId || item.sourceId === 'hdrip')
+      .map((item: any) => ({
+        id: item.id,
+        name: item.name ? String(item.name).trim() : `频道 ${item.id}`,
+        codec: item.codec || '',
+        ok: item.ok ?? 1,
+        logo: item.logo ? (item.logo.startsWith('http') ? item.logo : `https://hd.rip${item.logo}`) : '',
+        intro: item.intro || '',
+        category: detectCategory(item.name || '', item.intro || ''),
       }));
-    } catch (e) {}
-    this.notifyChannelsUpdated(alive);
-  }
-
-  /**
-   * 运行时剔除：备用频道点开后播放失败，说明它比探测时已失效，
-   * 立即标记探测缓存死亡并从列表移除，避免用户反复点到同一个死流。
-   * 仅处理备用源频道；hd.rip 主源失败走重连/冷却逻辑，不在此剔除。
-   */
-  static async reportChannelDead(channelId: number): Promise<boolean> {
-    const ch = this.cachedChannels.find(c => c.id === channelId);
-    if (!ch || !ch.playUrl || !ch.sourceId || ch.sourceId === 'hdrip') return false;
-
-    const cache = this.loadProbeCache();
-    cache[ch.playUrl] = { ok: false, at: Date.now() };
-    this.saveProbeCache(cache);
-
-    const alive = this.cachedChannels.filter(c => c.id !== channelId);
-    if (alive.length === this.cachedChannels.length) return false;
-
-    this.cachedChannels = alive;
-    try {
-      localStorage.setItem(CHANNELS_CACHE_KEY, JSON.stringify({
-        savedAt: Date.now(),
-        channels: alive
-      }));
-    } catch (e) {}
-    this.notifyChannelsUpdated(alive);
-    console.warn(`[LiveTvService] 备用频道播放失败，已从列表移除: ${ch.name}`);
-    return true;
-  }
-
-  /** 限量并发执行 */
-  private static async runWithConcurrency<T>(
-    items: T[],
-    limit: number,
-    task: (item: T) => Promise<void>
-  ): Promise<void> {
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (cursor < items.length) {
-        const item = items[cursor++];
-        try {
-          await task(item);
-        } catch (e) {}
-      }
-    });
-    await Promise.all(workers);
-  }
-
-  /**
-   * 探测单个备用流是否真实可播：
-   * 1. 拉取 master 清单
-   * 2. 若是多码率清单，继续拉取第一条子清单
-   * 3. 再拉取第一个分片的前 2KB（Range）
-   *
-   * 只检查清单会误判：部分 CDN（如 amagi）清单 200 但分片 403，
-   * 真正点开仍会转圈，因此必须验证到分片。
-   */
-  private static async probeStreamUrl(rawUrl: string): Promise<boolean> {
-    const manifest = await this.probeRequestText(rawUrl);
-    if (!manifest || !manifest.includes('#EXTM3U')) return false;
-
-    let playlistUrl = rawUrl;
-    let playlistText = manifest;
-    if (/#EXT-X-STREAM-INF/i.test(playlistText)) {
-      const variantUrl = firstPlaylistUri(playlistText, rawUrl);
-      if (!variantUrl) return false;
-      const variantText = await this.probeRequestText(variantUrl);
-      if (!variantText) return false;
-      playlistUrl = variantUrl;
-      playlistText = variantText;
-    }
-
-    if (!/#EXTINF|#EXT-X-TARGETDURATION/i.test(playlistText)) return false;
-
-    // AES-128 加密流：key 拉不到时清单一切正常但播放必然黑屏
-    const keyLine = playlistText.split(/\r?\n/).find(l => l.trim().startsWith('#EXT-X-KEY') && /METHOD=AES/i.test(l));
-    if (keyLine) {
-      const m = keyLine.match(/URI="([^"]+)"/);
-      if (m) {
-        const keyUrl = new URL(m[1], playlistUrl).toString();
-        if (!(await this.probeSegment(keyUrl))) return false;
-      }
-    }
-
-    const segmentUrl = firstPlaylistUri(playlistText, playlistUrl);
-    if (!segmentUrl) return false;
-    return this.probeSegment(segmentUrl);
-  }
-
-  /** 探测阶段读取文本资源（与真实播放使用同一代理链路） */
-  private static async probeRequestText(rawUrl: string): Promise<string | null> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-    try {
-      if (typeof window !== 'undefined' && window.electronAPI?.getLiveStreamProxyUrl) {
-        const proxied = await window.electronAPI.getLiveStreamProxyUrl(rawUrl);
-        const res = await fetch(proxied, { signal: controller.signal });
-        return res.ok ? await res.text() : null;
-      }
-
-      if (Capacitor.isNativePlatform()) {
-        const res = await CapacitorHttp.get({
-          url: rawUrl,
-          headers: { 'Accept': '*/*' },
-          connectTimeout: PROBE_TIMEOUT_MS,
-          readTimeout: PROBE_TIMEOUT_MS,
-        });
-        return res.status >= 200 && res.status < 400 ? String(res.data ?? '') : null;
-      }
-
-      const isDev = Boolean(import.meta.env.DEV);
-      const url = isDev ? '/api/proxy?url=' + encodeURIComponent(rawUrl) : rawUrl;
-      const res = await fetch(url, { signal: controller.signal });
-      return res.ok ? await res.text() : null;
-    } catch (e) {
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  /** 拉取分片首包即断开，确认 CDN 不返回 403/404（避免白转圈） */
-  private static async probeSegment(rawUrl: string): Promise<boolean> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-    try {
-      if (typeof window !== 'undefined' && window.electronAPI?.getLiveStreamProxyUrl) {
-        const proxied = await window.electronAPI.getLiveStreamProxyUrl(rawUrl);
-        const res = await fetch(proxied, {
-          signal: controller.signal,
-          headers: { Range: 'bytes=0-2047' },
-        });
-        return res.ok ? await this.consumeFirstChunk(res) : false;
-      }
-
-      if (Capacitor.isNativePlatform()) {
-        const res = await CapacitorHttp.get({
-          url: rawUrl,
-          headers: { 'Accept': '*/*', 'Range': 'bytes=0-2047' },
-          connectTimeout: PROBE_TIMEOUT_MS,
-          readTimeout: PROBE_TIMEOUT_MS,
-        });
-        return res.status >= 200 && res.status < 400;
-      }
-
-      const isDev = Boolean(import.meta.env.DEV);
-      const url = isDev ? '/api/proxy?url=' + encodeURIComponent(rawUrl) : rawUrl;
-      // dev 走同源代理可以带 Range；生产 Web 直连 CDN 时不带，避免触发 CORS 预检被误判为不可用
-      const init: RequestInit = { signal: controller.signal };
-      if (isDev) init.headers = { Range: 'bytes=0-2047' };
-      const res = await fetch(url, init);
-      return res.ok ? await this.consumeFirstChunk(res) : false;
-    } catch (e) {
-      return false;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  /** 读取首个数据块后立即取消，避免把整个分片下载完 */
-  private static async consumeFirstChunk(res: Response): Promise<boolean> {
-    const reader = res.body?.getReader();
-    if (!reader) return true;
-    try {
-      const { value } = await reader.read();
-      return Boolean(value && value.byteLength > 0);
-    } finally {
-      try { await reader.cancel(); } catch (e) {}
-    }
-  }
-
-  private static loadProbeCache(): Record<string, { ok: boolean; at: number }> {
-    try {
-      const raw = localStorage.getItem(PROBE_CACHE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') return parsed;
-      }
-    } catch (e) {}
-    return {};
-  }
-
-  private static saveProbeCache(cache: Record<string, { ok: boolean; at: number }>): void {
-    try {
-      const now = Date.now();
-      const kept: Record<string, { ok: boolean; at: number }> = {};
-      for (const [url, item] of Object.entries(cache)) {
-        if (item && now - item.at <= PROBE_CACHE_TTL * 2) kept[url] = item;
-      }
-      localStorage.setItem(PROBE_CACHE_KEY, JSON.stringify(kept));
-    } catch (e) {}
-  }
-
-  /** 按运行环境拉取纯文本资源（GitHub Pages 自带 CORS，原生端走 CapacitorHttp） */
-  private static async fetchText(url: string, timeoutMs: number = 12000): Promise<string> {
-    if (Capacitor.isNativePlatform()) {
-      const res = await CapacitorHttp.get({ url, headers: { 'Accept': '*/*' }, connectTimeout: timeoutMs });
-      if (typeof res.data === 'string') return res.data;
-      return String(res.data ?? '');
-    }
-
-    const isDev = Boolean(import.meta.env.DEV);
-    const fetchUrl = (isDev && !url.includes('127.0.0.1') && !url.includes('localhost:'))
-      ? '/api/proxy?url=' + encodeURIComponent(url)
-      : url;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetch(fetchUrl, { signal: controller.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.text();
-    } finally {
-      clearTimeout(timer);
-    }
   }
 
   /**
@@ -636,15 +304,6 @@ export class LiveTvService {
     const isLocalProxyUrl = (url?: string) =>
       Boolean(url && (url.includes('127.0.0.1:') || url.includes('localhost:')));
 
-    // 备用 m3u 源频道：直链固定，无需 hd.rip 握手，直接（代理后）返回
-    const channel = this.cachedChannels.find(c => c.id === channelId);
-    if (channel && channel.sourceId && channel.sourceId !== 'hdrip') {
-      if (!channel.playUrl) {
-        throw new Error(`频道 [${channel.name}] 备用源缺少直链`);
-      }
-      return this.proxyIfNeeded(channel.playUrl);
-    }
-
     // 如果未过期（剩余时效 > 60 秒）且未要求强制刷新，直接返回缓存直链秒开
     if (!forceRefresh && cached && cached.playUrl && cached.expiresAt && nowSec < (cached.expiresAt - 60)) {
       if (isLocalProxyUrl(cached.playUrl)) {
@@ -655,8 +314,7 @@ export class LiveTvService {
       }
     }
 
-    // hd.rip 限流冷却期：完全不发 play.php 请求（重试只会延长封禁），
-    // 走下面的旧直链 / 备用源容灾
+    // hd.rip 限流冷却期：完全不发 play.php 请求（重试只会延长封禁）
     const hdripSkipNetwork = this.isHdripThrottled();
 
     let playData: any = null;
@@ -797,19 +455,8 @@ export class LiveTvService {
       return this.proxyIfNeeded(cached.playUrl);
     }
 
-    // hd.rip 主源直链获取失败 → 依次尝试备用源同名频道的直链容灾
-    if (channel && channel.backupUrls && channel.backupUrls.length > 0) {
-      for (const backupUrl of channel.backupUrls) {
-        if (isLocalProxyUrl(backupUrl)) continue;
-        try {
-          console.warn(`[LiveTvService] 主源直链失败，切换备用源: ${channel.name}`);
-          return await this.proxyIfNeeded(backupUrl);
-        } catch (e) {}
-      }
-    }
-
     if (this.isHdripThrottled()) {
-      throw new Error('hd.rip 直播源限流冷却中（约 2 分钟），请稍后重试，或先播放「备用源」分类的频道');
+      throw new Error('hd.rip 直播源限流冷却中，请稍后重试或切换其他频道');
     }
 
     throw new Error(`无法获取频道 [${channelId}] 直链，请检查网络或稍后重试`);

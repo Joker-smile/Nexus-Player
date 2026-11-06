@@ -100,7 +100,6 @@
               @switchLine="switchLine"
               @timeUpdate="handleTimeUpdate"
               @refreshLiveStream="handleRefreshLiveStream"
-              @liveFailed="handleLivePlaybackFailed"
             />
           </div>
 
@@ -338,11 +337,6 @@
                 <span class="iptv-item-name" :title="ch.name">{{ ch.name }}</span>
                 <div class="iptv-item-sub">
                   <span class="iptv-sub-cat">{{ ch.category }}</span>
-                  <span
-                    class="iptv-source-badge"
-                    :class="{ 'is-backup': ch.sourceId && ch.sourceId !== 'hdrip' }"
-                    :title="ch.sourceId === 'hdrip' || !ch.sourceId ? 'hd.rip 主源' : `备用源：${ch.sourceLabel}`"
-                  >{{ ch.sourceLabel || 'hd.rip' }}</span>
                   <span class="iptv-sub-intro" v-if="ch.intro">{{ ch.intro }}</span>
                 </div>
               </div>
@@ -378,7 +372,6 @@
                 @switchLine="switchLine"
                 @timeUpdate="handleTimeUpdate"
                 @refreshLiveStream="handleRefreshLiveStream"
-                @liveFailed="handleLivePlaybackFailed"
               />
             </div>
 
@@ -563,17 +556,16 @@ const liveChannels = shallowRef<LiveChannel[]>([]);
 const loadingLiveChannels = ref(false);
 const selectedLiveCategory = ref<LiveCategory>('全部');
 const liveCategories: LiveCategory[] = [
-  '全部', 
-  '港澳台', 
-  '台湾精选', 
-  '新闻资讯', 
-  '影视综合', 
-  '体育赛事', 
-  '少儿动画', 
-  '纪录探索', 
-  '新马东南亚', 
-  '国际欧美',
-  '备用源'
+  '全部',
+  '港澳台',
+  '台湾精选',
+  '新闻资讯',
+  '影视综合',
+  '体育赛事',
+  '少儿动画',
+  '纪录探索',
+  '新马东南亚',
+  '国际欧美'
 ];
 const currentLiveChannel = ref<LiveChannel | null>(null);
 const switchingChannelId = ref<number | null>(null);
@@ -777,12 +769,6 @@ const fetchLiveChannels = async (forceRefresh: boolean = false) => {
   }
 };
 
-// 备用源后台可用性校验完成后自动刷新列表
-const unsubscribeLiveChannels = LiveTvService.onChannelsUpdated((list) => {
-  liveChannels.value = list;
-});
-
-
 // 过滤后的直播频道列表
 const filteredLiveChannels = computed(() => {
   let list = liveChannels.value;
@@ -889,18 +875,6 @@ const showLiveErrorToast = (msg: string) => {
     lastHdripThrottleToastAt = now;
   }
   showToast(msg, 3500);
-};
-
-// 备用源频道播放彻底失败 → 即时从列表剔除，避免反复点到大死流
-const handleLivePlaybackFailed = async () => {
-  const ch = currentLiveChannel.value;
-  if (!ch || !ch.sourceId || ch.sourceId === 'hdrip') return;
-  try {
-    const removed = await LiveTvService.reportChannelDead(ch.id);
-    if (removed) {
-      showLiveErrorToast(`⚠️ 备用源频道「${ch.name}」已失效，已从列表移除，请选择其他频道`);
-    }
-  } catch (e) {}
 };
 
 // 自动或手动强制刷新频道直链
@@ -1467,7 +1441,6 @@ const handleVisibilityChange = () => {
 
 onBeforeUnmount(() => {
   flushHistory();
-  unsubscribeLiveChannels();
   if (unregisterTvRemote) {
     unregisterTvRemote();
   }

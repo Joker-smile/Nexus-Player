@@ -103,10 +103,6 @@
                 <div class="tv-item-name">{{ ch.name }}</div>
                 <div class="tv-item-meta">
                   <span class="tv-meta-cat">{{ ch.category }}</span>
-                  <span
-                    class="tv-source-badge"
-                    :class="{ 'is-backup': ch.sourceId && ch.sourceId !== 'hdrip' }"
-                  >{{ ch.sourceLabel || 'hd.rip' }}</span>
                   <span class="tv-meta-intro" v-if="ch.intro">{{ ch.intro }}</span>
                 </div>
               </div>
@@ -831,25 +827,6 @@ onBeforeUnmount(() => {
 
 .tv-meta-cat {
   color: #9aa0a8;
-}
-
-/* 来源徽标：hd.rip 主源 / iptv-org 备用源 */
-.tv-source-badge {
-  flex-shrink: 0;
-  font-size: 10px;
-  line-height: 1;
-  padding: 2px 6px;
-  border-radius: 4px;
-  color: #d6a54c;
-  background: rgba(200, 147, 60, 0.14);
-  border: 1px solid rgba(200, 147, 60, 0.35);
-  font-weight: 600;
-}
-
-.tv-source-badge.is-backup {
-  color: #8fb3ab;
-  background: rgba(111, 157, 148, 0.14);
-  border-color: rgba(111, 157, 148, 0.4);
 }
 
 .tv-meta-intro {
