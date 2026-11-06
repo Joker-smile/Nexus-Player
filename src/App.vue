@@ -100,6 +100,7 @@
               @switchLine="switchLine"
               @timeUpdate="handleTimeUpdate"
               @refreshLiveStream="handleRefreshLiveStream"
+              @liveFailed="handleLivePlaybackFailed"
             />
           </div>
 
@@ -377,6 +378,7 @@
                 @switchLine="switchLine"
                 @timeUpdate="handleTimeUpdate"
                 @refreshLiveStream="handleRefreshLiveStream"
+                @liveFailed="handleLivePlaybackFailed"
               />
             </div>
 
@@ -887,6 +889,18 @@ const showLiveErrorToast = (msg: string) => {
     lastHdripThrottleToastAt = now;
   }
   showToast(msg, 3500);
+};
+
+// 备用源频道播放彻底失败 → 即时从列表剔除，避免反复点到大死流
+const handleLivePlaybackFailed = async () => {
+  const ch = currentLiveChannel.value;
+  if (!ch || !ch.sourceId || ch.sourceId === 'hdrip') return;
+  try {
+    const removed = await LiveTvService.reportChannelDead(ch.id);
+    if (removed) {
+      showLiveErrorToast(`⚠️ 备用源频道「${ch.name}」已失效，已从列表移除，请选择其他频道`);
+    }
+  } catch (e) {}
 };
 
 // 自动或手动强制刷新频道直链

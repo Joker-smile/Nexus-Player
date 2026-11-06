@@ -7,7 +7,7 @@ const CHANNELS_CACHE_KEY = 'NEXUS_HDRIP_CHANNELS';
 const STREAM_CACHE_KEY = 'NEXUS_HDRIP_STREAMS';
 const PROBE_CACHE_KEY = 'NEXUS_BACKUP_STREAM_PROBE';
 const CHANNELS_CACHE_TTL = 1000 * 60 * 60 * 6; // 6 小时自动更新频道列表
-const PROBE_CACHE_TTL = 1000 * 60 * 60 * 6;    // 备用源可用性结果缓存 6 小时
+const PROBE_CACHE_TTL = 1000 * 60 * 60 * 2;    // 备用源可用性结果缓存 2 小时（免费流失效极快，过长会一直点到大死流）
 const PROBE_TIMEOUT_MS = 6000;
 const PROBE_CONCURRENCY = 10;
 const HDRIP_THROTTLE_COOLDOWN_MS = 120000;     // hd.rip 频控冷却期：冷却内不打 play.php
@@ -377,6 +377,34 @@ export class LiveTvService {
     this.notifyChannelsUpdated(alive);
   }
 
+  /**
+   * 运行时剔除：备用频道点开后播放失败，说明它比探测时已失效，
+   * 立即标记探测缓存死亡并从列表移除，避免用户反复点到同一个死流。
+   * 仅处理备用源频道；hd.rip 主源失败走重连/冷却逻辑，不在此剔除。
+   */
+  static async reportChannelDead(channelId: number): Promise<boolean> {
+    const ch = this.cachedChannels.find(c => c.id === channelId);
+    if (!ch || !ch.playUrl || !ch.sourceId || ch.sourceId === 'hdrip') return false;
+
+    const cache = this.loadProbeCache();
+    cache[ch.playUrl] = { ok: false, at: Date.now() };
+    this.saveProbeCache(cache);
+
+    const alive = this.cachedChannels.filter(c => c.id !== channelId);
+    if (alive.length === this.cachedChannels.length) return false;
+
+    this.cachedChannels = alive;
+    try {
+      localStorage.setItem(CHANNELS_CACHE_KEY, JSON.stringify({
+        savedAt: Date.now(),
+        channels: alive
+      }));
+    } catch (e) {}
+    this.notifyChannelsUpdated(alive);
+    console.warn(`[LiveTvService] 备用频道播放失败，已从列表移除: ${ch.name}`);
+    return true;
+  }
+
   /** 限量并发执行 */
   private static async runWithConcurrency<T>(
     items: T[],
@@ -420,6 +448,16 @@ export class LiveTvService {
     }
 
     if (!/#EXTINF|#EXT-X-TARGETDURATION/i.test(playlistText)) return false;
+
+    // AES-128 加密流：key 拉不到时清单一切正常但播放必然黑屏
+    const keyLine = playlistText.split(/\r?\n/).find(l => l.trim().startsWith('#EXT-X-KEY') && /METHOD=AES/i.test(l));
+    if (keyLine) {
+      const m = keyLine.match(/URI="([^"]+)"/);
+      if (m) {
+        const keyUrl = new URL(m[1], playlistUrl).toString();
+        if (!(await this.probeSegment(keyUrl))) return false;
+      }
+    }
 
     const segmentUrl = firstPlaylistUri(playlistText, playlistUrl);
     if (!segmentUrl) return false;
