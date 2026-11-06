@@ -30,9 +30,38 @@ jobs:
       - name: Production build
         run: pnpm build
 
+  # 预创建草稿 Release：三个构建 job 直接把安装包上传到 Release（不占用 Actions artifact 配额）
+  prepare-release:
+    name: Prepare draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve version
+        id: pkg
+        run: echo "VERSION=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Delete existing release & tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete "v${{ steps.pkg.outputs.VERSION }}" --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v${{ steps.pkg.outputs.VERSION }}" \
+            -R "$GITHUB_REPOSITORY" \
+            --draft \
+            --title "Nexus Player v${{ steps.pkg.outputs.VERSION }}" \
+            --notes "构建进行中，安装包稍后上传…"
+
   build-windows:
-    needs: verify
+    name: Build Windows Portable
+    needs: [verify, prepare-release]
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -45,16 +74,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build Windows Portable
         run: pnpm build && npx electron-builder --win portable --publish never
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: release/*.exe
-          if-no-files-found: error
-          retention-days: 1
+      - name: Upload exe to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $VERSION = node -p 'require("./package.json").version'
+          gh release upload "v$VERSION" -R "$env:GITHUB_REPOSITORY" --clobber (Get-ChildItem release -Filter *.exe).FullName
 
   build-macos:
-    needs: verify
+    name: Build macOS DMG
+    needs: [verify, prepare-release]
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -69,16 +101,19 @@ jobs:
         run: pnpm build && npx electron-builder --mac dmg --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos
-          path: release/*.dmg
-          if-no-files-found: error
-          retention-days: 1
+      - name: Upload dmg to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p 'require("./package.json").version')
+          gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" --clobber release/*.dmg
 
   build-android:
-    needs: verify
+    name: Build Android APK
+    needs: [verify, prepare-release]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -120,104 +155,61 @@ jobs:
           mkdir -p apks
           cp "android/app/build/outputs/apk/release/NexusPlayer-${VERSION}.apk" "apks/NexusPlayer-${VERSION}.apk"
           ls -lh apks
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android
-          path: apks/*.apk
-          if-no-files-found: error
-          retention-days: 1
+      - name: Upload apk to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p 'require("./package.json").version')
+          gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" --clobber apks/*.apk
 
-  release:
+  # 三端安装包就绪后发布 Release（草稿 → 正式，写入完整更新说明）
+  finalize-release:
+    name: Publish release
     needs: [build-windows, build-macos, build-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-
-      - name: Get version
+      - name: Resolve version
         id: pkg
-        run: echo "VERSION=$(node -p 'require("./package.json").version')" >> $GITHUB_OUTPUT
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
-
-      - name: Normalize artifact names
+        run: echo "VERSION=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Write release notes
         run: |
-          cd artifacts
-          # 先把子目录里的产物拍平到根目录，避免嵌套路径导致资产上传遗漏
-          find . -mindepth 2 -type f -exec mv -f {} . \;
-          VERSION="${{ steps.pkg.outputs.VERSION }}"
-          for f in *.apk; do
-            [ -e "$f" ] || continue
-            target="NexusPlayer-${VERSION}.apk"
-            # 目标名与当前名相同时跳过，避免 mv 对同一文件报错
-            [ "$f" = "$target" ] || mv -f "$f" "$target"
-          done
-          ls -lh
+          cat > notes.md <<'NOTES_EOF'
+          ## 📦 安装包下载
 
-      - name: Delete existing release
-        run: gh release delete "v${{ steps.pkg.outputs.VERSION }}" --yes --cleanup-tag 2>/dev/null || true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          | 文件 | 平台 | 说明 |
+          |------|------|------|
+          | `.exe` | Windows | 单文件绿色版，双击即用 |
+          | `.dmg` | macOS | Mac 安装包，首次打开如遇拦截请右键选择"打开" |
+          | `.apk` | Android | 手机/平板安装包（R8 压缩优化） |
 
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.pkg.outputs.VERSION }}
-          name: Nexus Player v${{ steps.pkg.outputs.VERSION }}
-          body: |
-            ## 📦 安装包下载
+          ## 🚀 v1.0.5 更新内容
 
-            | 文件 | 平台 | 说明 |
-            |------|------|------|
-            | `.exe` | Windows | 单文件绿色版，双击即用 |
-            | `.dmg` | macOS | Mac 安装包，首次打开如遇拦截请右键选择"打开" |
-            | `.apk` | Android | 手机/平板安装包（R8 压缩优化） |
+          ### 📺 电视直播：稳定性优先
+          - hd.rip 主源体验优化：限流保护（识别异常响应并进入退避冷却，避免反复请求导致封禁延长）
+          - 播放重连限次：失效源不再无限转圈，超限后明确提示刷新直链或换台
+          - 移除实验性备用直播源（免费公共流质量与稳定性不达预期），聚焦单一主源
+          - 频道列表更干净：移除来源徽标与备用源分类，分类浏览回归核心频道
 
-            ## 🚀 v1.0.5 更新内容
+          ### 🧱 工程质量
+          - App.vue 拆分：TV 遥控抽离为 `useTvRemote`，样式外置，主组件 3300+ 行 → 1300+ 行
+          - Electron 29 → 45.2.2，electron-builder 24 → 26
+          - 单元测试 13 例
+          - 设置页新增版本信息与「检查更新」入口
 
-            ### 📺 电视直播：稳定性优先
-            - hd.rip 主源体验优化：限流保护（识别异常响应并进入退避冷却，避免反复请求导致封禁延长）
-            - 播放重连限次：失效源不再无限转圈，超限后明确提示刷新直链或换台
-            - 移除实验性备用直播源（免费公共流质量与稳定性不达预期），聚焦单一主源
-            - 频道列表更干净：移除来源徽标与备用源分类，分类浏览回归核心频道
-
-            ### 🧱 工程质量
-            - App.vue 拆分：TV 遥控抽离为 `useTvRemote`，样式外置，主组件 3300+ 行 → 1300+ 行
-            - Electron 29 → 45.2.2，electron-builder 24 → 26
-            - 单元测试 13 例
-            - 设置页新增版本信息与「检查更新」入口
-
-            ### ⚡ 播放稳定性（1.0.4 延续）
-            - 点播流并入本地代理 + keep-alive 连接池，弱网起播更快
-            - ABR 自动码率、HLS 指数退避重试、卡顿看门狗
-            - 一次 token + SSRF 防护，移除全局 `disable-web-security`
-          draft: false
-          prerelease: false
-          files: artifacts/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # 发布结束后删除全部中间产物：安装包已作为 Release 资产永久保存，
-  # artifact 不再占用 Actions 存储配额（免费额度仅 500MB，默认 90 天保留曾把它撑爆）
-  cleanup-artifacts:
-    needs: [release]
-    if: always()
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Delete all artifacts
+          ### ⚡ 播放稳定性（1.0.4 延续）
+          - 点播流并入本地代理 + keep-alive 连接池，弱网起播更快
+          - ABR 自动码率、HLS 指数退避重试、卡顿看门狗
+          - 一次性 token + SSRF 防护，移除全局 `disable-web-security`
+          NOTES_EOF
+      - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh api "repos/${{ github.repository }}/actions/artifacts" --paginate --jq '.artifacts[].id' > /tmp/ids.txt || true
-          COUNT=$(wc -l < /tmp/ids.txt | tr -d ' ')
-          echo "Deleting $COUNT artifacts..."
-          while read -r id; do
-            [ -n "$id" ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
-          done < /tmp/ids.txt
-          echo "done"
+          gh release edit "v${{ steps.pkg.outputs.VERSION }}" \
+            -R "$GITHUB_REPOSITORY" \
+            --draft=false \
+            --title "Nexus Player v${{ steps.pkg.outputs.VERSION }}" \
+            --notes-file notes.md
