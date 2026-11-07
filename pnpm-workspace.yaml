@@ -1,3 +1,8 @@
-allowBuilds:
-  electron-winstaller: false
-  esbuild: false
+# 单包仓库：pnpm 要求 workspace 文件必须声明 packages 才能解析
+packages:
+  - .
+
+# pnpm >=10 默认不执行依赖的构建脚本，这里显式声明忽略，避免每次安装都告警
+ignoredBuiltDependencies:
+  - electron-winstaller
+  - esbuild
