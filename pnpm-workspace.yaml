@@ -6,3 +6,9 @@ packages:
 ignoredBuiltDependencies:
   - electron-winstaller
   - esbuild
+
+# app-builder-lib@26.18.0 依赖 @electron/get 的 ElectronDownloadCacheMode 导出（3.1.0 新增），
+# 但 pnpm 11 会把 ^3.0.0 解析成 3.0.0，导致 electron-builder 打包时报
+# "Cannot read properties of undefined (reading 'ReadWrite')"，这里强制锁回 3.1.0
+overrides:
+  '@electron/get@^3.0.0': 3.1.0
