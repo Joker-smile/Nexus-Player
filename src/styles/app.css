@@ -6,8 +6,10 @@
 }
 
 .app-header {
-  height: 60px;
-  padding: 0 20px;
+  /* 使用最小高度而非固定高度，避免窄屏/电视端内容换行后被裁切并遮挡下方标题 */
+  min-height: 60px;
+  height: auto;
+  padding: 8px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -28,6 +30,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
+  min-width: 0;
 }
 
 .brand.cursor-pointer {
@@ -51,6 +55,7 @@
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.5px;
+  white-space: nowrap;
 }
 
 .search-box {
@@ -62,7 +67,7 @@
   padding: 4px 6px 4px 16px;
   flex: 1;
   max-width: 480px;
-  min-width: 140px;
+  min-width: 120px;
   transition: all 0.3s ease;
   position: relative;
   flex-shrink: 1;
@@ -82,6 +87,7 @@
 
 .search-box input {
   flex: 1;
+  min-width: 0;
   background: transparent;
   color: var(--text-main);
   font-size: 13px;
@@ -139,6 +145,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .header-actions .icon-btn:hover {
@@ -760,6 +768,51 @@
   opacity: 0.6;
 }
 
+/* 🖥️ 电视 / 小尺寸桌面横屏：压缩顶部栏间距，避免品牌文字换行与搜索框遮盖操作按钮 */
+@media (min-width: 901px) and (max-width: 1280px) {
+  .app-header {
+    padding: 8px 14px;
+    gap: 8px;
+  }
+
+  .logo-text h1 {
+    font-size: 15px;
+  }
+
+  .nav-mode-tabs {
+    gap: 4px;
+    padding: 3px;
+  }
+
+  .nav-tab-btn {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  .search-box {
+    min-width: 100px;
+    padding-left: 12px;
+  }
+
+  .search-box input {
+    font-size: 12px;
+  }
+
+  .search-btn {
+    min-width: 56px;
+    padding: 0 10px;
+  }
+
+  .header-actions {
+    gap: 6px;
+  }
+
+  .header-actions .icon-btn {
+    padding: 6px 10px;
+    font-size: 11px;
+  }
+}
+
 /* 📱 移动端 / 手机端 全屏响应式兼容量身适配 (格局清晰分明，绝不折叠重叠) */
 @media (max-width: 900px) {
   .app-header {
@@ -892,6 +945,7 @@
   padding: 4px;
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
 }
 
 .nav-tab-btn {
@@ -1350,6 +1404,52 @@
   transform: scale(1.06) translateY(-8px) !important;
   border-color: rgba(200, 147, 60, 0.9) !important;
   z-index: 20;
+}
+
+/* 顶部栏遥控焦点 */
+.brand.is-tv-focused,
+.nav-tab-btn.is-tv-focused,
+.search-box.is-tv-focused,
+.search-btn.is-tv-focused,
+.header-actions .icon-btn.is-tv-focused {
+  outline: 2px solid #c8933c !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 16px rgba(200, 147, 60, 0.65) !important;
+  border-radius: 18px;
+}
+
+.nav-tab-btn.is-tv-focused {
+  background: rgba(200, 147, 60, 0.22) !important;
+  color: #fff !important;
+}
+
+.brand.is-tv-focused {
+  border-radius: 12px;
+  transform: scale(1.03);
+}
+
+/* 播放器 / 线路 / 剧集分组 / 剧集网格遥控焦点 */
+.player-left.is-tv-focused {
+  /* 内嵌 outline 绘制在播放器内容之上，确保视频画面不会遮住焦点框 */
+  outline: 3px solid #c8933c !important;
+  outline-offset: -3px;
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 24px rgba(200, 147, 60, 0.45) !important;
+}
+
+.line-tabs button.is-tv-focused,
+.ep-group-tabs button.is-tv-focused,
+.episodes-grid button.is-tv-focused {
+  outline: 2px solid #c8933c !important;
+  outline-offset: 1px;
+  box-shadow: 0 0 14px rgba(200, 147, 60, 0.6) !important;
+  color: #fff !important;
+  background: rgba(200, 147, 60, 0.25) !important;
+}
+
+.episodes-grid button.active.is-tv-focused {
+  background: var(--accent-gradient) !important;
+  color: #141414 !important;
 }
 
 /* 播放器下方详情与工具条 */

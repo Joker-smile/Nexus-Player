@@ -6,7 +6,12 @@
     <!-- 2. 顶部导航与搜索栏 -->
     <header class="app-header glass-panel">
       <!-- 点击返回首页 -->
-      <div class="brand cursor-pointer" @click="goHome" title="点击返回首页">
+      <div
+        class="brand cursor-pointer"
+        :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'brand' }"
+        @click="goHome"
+        title="点击返回首页"
+      >
         <div class="logo-icon">🎬</div>
         <div class="logo-text">
           <h1>Nexus Player</h1>
@@ -17,14 +22,14 @@
       <div class="nav-mode-tabs">
         <button 
           class="nav-tab-btn" 
-          :class="{ active: currentNavMode === 'vod' }" 
+          :class="{ active: currentNavMode === 'vod', 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'nav-vod' }" 
           @click="switchNavMode('vod')"
         >
           🎬 影视点播
         </button>
         <button 
           class="nav-tab-btn" 
-          :class="{ active: currentNavMode === 'live' }" 
+          :class="{ active: currentNavMode === 'live', 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'nav-live' }" 
           @click="switchNavMode('live')"
         >
           📺 电视直播
@@ -33,31 +38,63 @@
       </div>
 
       <!-- 搜索栏 (仅影视点播模式下呈现，电视直播侧边栏自带独立搜索且避免平板与移动端宽度被挤占遮盖) -->
-      <div v-if="currentNavMode === 'vod'" class="search-box">
+      <div
+        v-if="currentNavMode === 'vod'"
+        class="search-box"
+        :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'search-input' }"
+      >
         <span class="search-icon">🔍</span>
         <input
           ref="searchInputRef"
           v-model="searchKeyword"
           @input="searchKeyword = ($event.target as HTMLInputElement).value"
           @keydown.enter.prevent="handleEnterSearch"
+          @keydown.up.prevent="searchInputRef?.blur()"
+          @keydown.down.prevent="searchInputRef?.blur()"
           type="text"
           placeholder="搜索全网影视、动漫、纪录片..."
         />
         <button v-if="searchKeyword" class="clear-btn" @click="clearSearch">✕</button>
-        <button class="search-btn" @click="doSearch(1)" :disabled="searching">
+        <button
+          class="search-btn"
+          :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'search-btn' }"
+          @click="doSearch(1)"
+          :disabled="searching"
+        >
           {{ searching ? '搜索中...' : '搜索' }}
         </button>
       </div>
 
       <div class="header-actions">
-        <button class="icon-btn" @click="showSettingsModal = true" title="配置视频源">⚙️ 设置</button>
-        <button class="icon-btn fav-btn" @click="openFavoritesModal" title="查看我的追番收藏">
+        <button
+          class="icon-btn"
+          :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'settings' }"
+          @click="showSettingsModal = true"
+          title="配置视频源"
+        >⚙️ 设置</button>
+        <button
+          class="icon-btn fav-btn"
+          :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'favorites' }"
+          @click="openFavoritesModal"
+          title="查看我的追番收藏"
+        >
           ❤️ 追番 <span class="nav-badge">{{ favoritesCount }}</span>
         </button>
-        <button class="icon-btn history-btn" @click="openHistoryModal" title="查看观看历史记录">
+        <button
+          class="icon-btn history-btn"
+          :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'history' }"
+          @click="openHistoryModal"
+          title="查看观看历史记录"
+        >
           🕒 历史 <span class="nav-badge" v-if="historyCount > 0">{{ historyCount }}</span>
         </button>
-        <button v-if="currentNavMode === 'vod'" class="icon-btn" @click="goHome" title="刷新全网最新更新">✨ 最近更新</button>
+        <button
+          v-if="currentNavMode === 'vod'"
+          class="icon-btn"
+          :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'latest' }"
+          @click="goHome"
+          title="刷新全网最新更新"
+        >✨ 最近更新</button>
       </div>
     </header>
 
@@ -83,7 +120,7 @@
       <!-- 视频播放与选集区域 (仅在影视点播激活播放时呈现) -->
       <transition name="slide">
         <section v-if="activeVideo && currentNavMode === 'vod'" class="active-player-section glass-panel">
-          <div class="player-left">
+          <div class="player-left" :class="{ 'is-tv-focused': vodFocusArea === 'player' }">
             <PlayerView
               :videoUrl="currentEpisodeUrl"
               :title="activeVideo.title"
@@ -176,7 +213,10 @@
                   <button
                     v-for="(line, idx) in activeVideo.lines"
                     :key="idx"
-                    :class="{ active: currentLineIndex === idx }"
+                    :class="{
+                      active: currentLineIndex === idx,
+                      'is-tv-focused': vodFocusArea === 'line' && focusedLineIndex === idx
+                    }"
                     @click="switchLine(idx)"
                   >
                     {{ line.sourceName }}
@@ -196,7 +236,10 @@
                   <button
                     v-for="(grp, gIdx) in epGroups"
                     :key="gIdx"
-                    :class="{ active: activeGroupIndex === gIdx }"
+                    :class="{
+                      active: activeGroupIndex === gIdx,
+                      'is-tv-focused': vodFocusArea === 'group' && focusedGroupIndex === gIdx
+                    }"
                     @click="activeGroupIndex = gIdx"
                   >
                     {{ grp.label }}
@@ -208,7 +251,10 @@
                   <button
                     v-for="(ep, idx) in activeGroupEpisodes"
                     :key="idx"
-                    :class="{ active: currentEpisodeUrl === ep.url }"
+                    :class="{
+                      active: currentEpisodeUrl === ep.url,
+                      'is-tv-focused': vodFocusArea === 'episode' && focusedEpisodeIndex === idx
+                    }"
                     :title="ep.name"
                     @click="playEpisode(ep)"
                   >
@@ -297,7 +343,7 @@
                 class="iptv-cat-pill"
                 :class="{ 
                   active: selectedLiveCategory === cat,
-                  'is-tv-focused': liveFocusArea === 'cat' && focusedLiveCatIndex === cIdx
+                  'is-tv-focused': vodFocusArea !== 'header' && liveFocusArea === 'cat' && focusedLiveCatIndex === cIdx
                 }"
                 @click="selectLiveCategory(cat, cIdx)"
               >
@@ -324,7 +370,7 @@
               :class="{
                 'is-active': currentLiveChannel?.id === ch.id,
                 'is-switching': switchingChannelId === ch.id,
-                'is-tv-focused': liveFocusArea === 'channel' && focusedLiveChannelIndex === idx
+                'is-tv-focused': vodFocusArea !== 'header' && liveFocusArea === 'channel' && focusedLiveChannelIndex === idx
               }"
               @click="onSelectLiveChannel(ch, idx)"
             >
@@ -458,7 +504,7 @@
             v-for="(item, vIdx) in videoList"
             :key="item.id"
             class="video-card glass-panel"
-            :class="{ 'is-tv-focused': currentNavMode === 'vod' && !activeVideo && focusedVodIndex === vIdx }"
+            :class="{ 'is-tv-focused': currentNavMode === 'vod' && !activeVideo && vodFocusArea === 'grid' && focusedVodIndex === vIdx }"
             @click="selectVideo(item)"
           >
             <div class="cover-wrapper">
@@ -531,6 +577,7 @@ import SettingsModal from './components/SettingsModal.vue';
 import TvLiveOverlay from './components/TvLiveOverlay.vue';
 import { TvRemoteService } from './services/tvRemoteService';
 import { useTvRemote } from './composables/useTvRemote';
+import { lockLandscape, unlockOrientation } from './services/screenOrientation';
 
 // 播放器内核（ArtPlayer + Hls.js）按需加载，避免拖慢首屏
 const PlayerView = defineAsyncComponent(() => import('./components/PlayerView.vue'));
@@ -1367,6 +1414,11 @@ const {
   showTvMainMenu,
   tvChannelNumberInput,
   focusedVodIndex,
+  vodFocusArea,
+  headerFocusKey,
+  focusedLineIndex,
+  focusedGroupIndex,
+  focusedEpisodeIndex,
   onSelectLiveChannel,
   selectLiveCategory,
   triggerTvOsd,
@@ -1386,12 +1438,37 @@ const {
   currentLiveChannel,
   selectedLiveCategory,
   liveCategories,
+  currentLineIndex,
+  currentEpisodeUrl,
+  currentEpisodes,
+  activeGroupIndex,
+  activeGroupEpisodes,
+  epGroups,
+  searchInputRef,
+  searchKeyword,
+  switchNavMode,
   playLiveChannel,
   closePlayer,
   selectVideo,
+  switchLine,
+  playEpisode,
+  goHome,
+  doSearch,
+  loadLatestUpdates,
+  openFavoritesModal,
+  openHistoryModal,
   loadNextPage,
   flushHistory,
   showToast,
+});
+
+// 直播模式的全屏沉浸布局同样在移动端强制横屏
+watch(isLiveFullscreen, (full) => {
+  if (full) {
+    lockLandscape();
+  } else if (typeof document === 'undefined' || !document.fullscreenElement) {
+    unlockOrientation();
+  }
 });
 
 onMounted(() => {

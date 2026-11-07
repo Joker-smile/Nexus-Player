@@ -78,6 +78,7 @@ import Artplayer from 'artplayer';
 import Hls from 'hls.js';
 import DlnaModal from './DlnaModal.vue';
 import { LiveTvService } from '../services/liveTvService';
+import { lockLandscape, unlockOrientation } from '../services/screenOrientation';
 
 const props = defineProps<{
   videoUrl: string;
@@ -536,7 +537,8 @@ const initPlayer = (url: string) => {
       flip: true,
       playbackRate: true,
       aspectRatio: true,
-      autoOrientation: true,
+      // 关闭 ArtPlayer 自带的“横竖屏互切”，由播放器全屏事件统一锁定横屏
+      autoOrientation: false,
       theme: '#c8933c',
       controls: props.isLive ? [] : [
         {
@@ -582,6 +584,22 @@ const initPlayer = (url: string) => {
     };
 
     instance = new Artplayer(option);
+
+    // 移动端 / Android：进入全屏时强制横屏，退出全屏恢复系统方向
+    instance.on('fullscreen', (isFullscreen: boolean) => {
+      if (isFullscreen) {
+        lockLandscape();
+      } else {
+        unlockOrientation();
+      }
+    });
+    instance.on('fullscreenWeb', (isFullscreen: boolean) => {
+      if (isFullscreen) {
+        lockLandscape();
+      } else {
+        unlockOrientation();
+      }
+    });
 
     let hasSeekedInitial = false;
     instance.on('ready', () => {
@@ -659,6 +677,9 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
   switch (e.key) {
     case ' ':
+    case 'MediaPlayPause':
+    case 'MediaPlay':
+    case 'MediaPause':
       e.preventDefault();
       instance.toggle();
       break;
@@ -717,6 +738,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeyDown);
   destroyPlayer();
+  unlockOrientation();
 });
 </script>
 
