@@ -2,10 +2,12 @@
 packages:
   - .
 
-# pnpm >=10 默认不执行依赖的构建脚本，这里显式声明忽略，避免每次安装都告警
-ignoredBuiltDependencies:
-  - electron-winstaller
-  - esbuild
+# pnpm 11 默认 strictDepBuilds=true：带构建脚本的依赖必须有明确决定，
+# 否则 pnpm install --frozen-lockfile 直接报 ERR_PNPM_IGNORED_BUILDS。
+# 这里显式声明「不执行」这两个包的构建脚本（esbuild 二进制由 optionalDependencies 提供，无需 postinstall）。
+allowBuilds:
+  electron-winstaller: false
+  esbuild: false
 
 # app-builder-lib@26.18.0 依赖 @electron/get 的 ElectronDownloadCacheMode 导出（3.1.0 新增），
 # 但 pnpm 11 会把 ^3.0.0 解析成 3.0.0，导致 electron-builder 打包时报
