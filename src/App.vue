@@ -1,5 +1,5 @@
 <template>
-  <div class="app-window" :class="{ 'is-electron': isElectron }">
+  <div class="app-window" :class="{ 'is-electron': isElectron, 'mobile-sheet-open': showMobileLiveSheet }">
     <!-- 1. 原生桌面无边框标题栏与窗口控制条 (仅 PC 端显示) -->
     <TitleBar v-if="isElectron" />
 
@@ -298,8 +298,20 @@
           @exitApp="handleTvExitApp"
         />
 
+        <!-- 手机端频道选择遮罩（点击空白处关闭底部抽屉） -->
+        <div
+          v-if="showMobileLiveSheet"
+          class="mobile-sheet-mask"
+          @click="showMobileLiveSheet = false"
+          @touchmove.prevent
+        ></div>
+
         <!-- 左侧：IPTV 频道导航面板 (鼠标点击选择直播源 / 遥控器光标选台) -->
-        <aside v-show="!isLiveFullscreen" class="iptv-sidebar glass-panel">
+        <aside
+          v-show="!isLiveFullscreen"
+          class="iptv-sidebar glass-panel"
+          :class="{ 'is-mobile-open': showMobileLiveSheet }"
+        >
           <div class="iptv-sidebar-header">
             <div class="iptv-title-row">
               <div class="iptv-title-left">
@@ -308,6 +320,7 @@
               </div>
               <div class="iptv-title-actions">
                 <span class="iptv-total-badge">{{ filteredLiveChannels.length }} 个频道</span>
+                <button class="iptv-sheet-close" @click="showMobileLiveSheet = false" title="关闭选台">✕</button>
                 <button 
                   class="iptv-refresh-btn" 
                   @click="fetchLiveChannels(true)" 
@@ -372,7 +385,7 @@
                 'is-switching': switchingChannelId === ch.id,
                 'is-tv-focused': vodFocusArea !== 'header' && liveFocusArea === 'channel' && focusedLiveChannelIndex === idx
               }"
-              @click="onSelectLiveChannel(ch, idx)"
+              @click="selectLiveChannelFromList(ch, idx)"
             >
               <span class="iptv-item-index">{{ String(idx + 1).padStart(3, '0') }}</span>
               <div class="iptv-item-logo">
@@ -433,10 +446,13 @@
                 <p class="iptv-current-desc">{{ currentLiveChannel.intro || '实时光纤直播专线 · 极速高清' }}</p>
               </div>
               <div class="iptv-toolbar-actions">
+                <button class="iptv-action-btn mobile-channel-btn" @click="showMobileLiveSheet = true">
+                  📺 选台
+                </button>
                 <button class="iptv-action-btn" @click="handleRefreshLiveStream" title="直链过期或画面卡顿？点击立即强制刷新直链">
                   🔄 刷新直链
                 </button>
-                <button class="iptv-action-btn fullscreen-btn" @click="isLiveFullscreen = true" title="切换全屏沉浸播放 (F)">
+                <button class="iptv-action-btn fullscreen-btn" @click="isLiveFullscreen = true; showMobileLiveSheet = false" title="切换全屏沉浸播放 (F)">
                   ⛶ 全屏播放
                 </button>
               </div>
@@ -649,6 +665,9 @@ const libraryInitialTab = ref<'favorites' | 'history'>('favorites');
 
 const showSettingsModal = ref(false);
 
+// 手机端直播选台底部抽屉（仅小屏 UI，与 TV 遥控焦点逻辑互不影响）
+const showMobileLiveSheet = ref(false);
+
 const handleSettingsSaved = () => {
   VideoService.clearCache();
   loadLatestUpdates(1, true);
@@ -782,6 +801,7 @@ const switchNavMode = (mode: 'vod' | 'live') => {
     }
     currentNavMode.value = mode;
     isLiveFullscreen.value = false;
+    showMobileLiveSheet.value = false;
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem('NEXUS_LAST_MODE', mode);
     }
@@ -1464,9 +1484,16 @@ const {
   showToast,
 });
 
+// 手机端点击频道后关闭底部选台抽屉，再交给原有播放逻辑
+const selectLiveChannelFromList = (ch: LiveChannel, idx: number) => {
+  onSelectLiveChannel(ch, idx);
+  showMobileLiveSheet.value = false;
+};
+
 // 直播模式的全屏沉浸布局同样在移动端强制横屏
 watch(isLiveFullscreen, (full) => {
   if (full) {
+    showMobileLiveSheet.value = false;
     lockLandscape();
   } else if (typeof document === 'undefined' || !document.fullscreenElement) {
     unlockOrientation();

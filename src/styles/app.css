@@ -1489,12 +1489,13 @@
 }
 
 /* 弹窗内的遥控焦点（追番 / 历史 / 设置）——用 :focus 而非 :focus-visible，
-   兼容老旧的电视 WebView（部分盒子内核不支持 :focus-visible） */
-.modal-overlay button:focus,
-.modal-overlay input:focus,
-.modal-overlay select:focus,
-.modal-overlay textarea:focus,
-.modal-overlay [tabindex]:focus {
+   兼容老旧的电视 WebView（部分盒子内核不支持 :focus-visible）。
+   弹窗 DOM 位于子组件内，需用 :deep() 才能命中。 */
+.modal-overlay :deep(button:focus),
+.modal-overlay :deep(input:focus),
+.modal-overlay :deep(select:focus),
+.modal-overlay :deep(textarea:focus),
+.modal-overlay :deep([tabindex]:focus) {
   outline: 3px solid #c8933c !important;
   outline-offset: 3px;
   box-shadow: 0 0 18px rgba(200, 147, 60, 0.65) !important;
@@ -1766,5 +1767,197 @@
 
   .episodes-selector {
     height: 200px;
+  }
+}
+
+/* ==================== 手机端直播选台：底部抽屉 ====================
+   小屏下不再把 187 个频道铺在播放器下方（每次换台都要往下拉），
+   改为播放器下方“📺 选台”按钮呼出底部抽屉；分类横向滑动，频道列表内部滚动。
+   仅 <=768px 生效，桌面与 TV 端布局/遥控焦点逻辑完全不受影响。 */
+.mobile-channel-btn,
+.iptv-sheet-close,
+.mobile-sheet-mask {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  /* 选台入口按钮：放在播放器工具条最前面，选台不再需要下滑 */
+  .mobile-channel-btn {
+    display: inline-flex;
+    background: rgba(200, 147, 60, 0.2);
+    border-color: rgba(200, 147, 60, 0.5);
+    color: #e7c37c;
+    font-weight: 700;
+  }
+
+  .iptv-sheet-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #c3c8d0;
+    font-size: 12px;
+    line-height: 1;
+  }
+
+  .mobile-sheet-mask {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(2px);
+  }
+
+  .app-window.mobile-sheet-open {
+    overflow: hidden;
+  }
+
+  /* 侧栏改为底部抽屉 */
+  .iptv-sidebar {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    height: min(72vh, 560px);
+    border-radius: 18px 18px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    z-index: 10001;
+    transform: translateY(105%);
+    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.6);
+  }
+
+  .iptv-sidebar.is-mobile-open {
+    transform: translateY(0);
+  }
+
+  /* 顶部拖拽提示条 */
+  .iptv-sidebar::before {
+    content: '';
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 42px;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.22);
+  }
+
+  .iptv-sidebar-header {
+    padding: 16px 12px 8px;
+    gap: 8px;
+  }
+
+  .iptv-logo-icon {
+    font-size: 16px;
+  }
+
+  .iptv-title-text {
+    font-size: 15px;
+  }
+
+  .iptv-total-badge {
+    font-size: 10px;
+    padding: 2px 6px;
+  }
+
+  .iptv-search-box {
+    padding: 5px 9px;
+  }
+
+  .iptv-search-input {
+    font-size: 12.5px;
+  }
+
+  /* 分类改为横向滑动胶囊，节省纵向空间 */
+  .iptv-categories {
+    display: flex;
+    gap: 6px;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 4px;
+  }
+
+  .iptv-cat-pill {
+    flex: 0 0 auto;
+    padding: 6px 12px;
+    border-radius: 14px;
+    font-size: 12px;
+  }
+
+  /* 频道列表更紧凑，一屏可看更多台 */
+  .iptv-channel-list {
+    padding: 6px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+    gap: 5px;
+  }
+
+  .iptv-channel-item {
+    padding: 6px 8px;
+    gap: 8px;
+    border-radius: 8px;
+    contain-intrinsic-size: auto 56px;
+  }
+
+  .iptv-item-index {
+    min-width: 20px;
+    font-size: 11px;
+  }
+
+  .iptv-item-logo {
+    width: 34px;
+    height: 34px;
+    border-radius: 5px;
+  }
+
+  .iptv-item-name {
+    font-size: 13px;
+  }
+
+  .iptv-item-sub {
+    font-size: 10.5px;
+    gap: 4px;
+  }
+
+  .iptv-sub-intro {
+    max-width: 120px;
+  }
+
+  /* 工具条在手机上收紧，给“选台”按钮留出空间 */
+  .iptv-channel-toolbar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .iptv-current-title-row h2 {
+    font-size: 15px;
+  }
+
+  .iptv-current-desc {
+    font-size: 11px;
+    margin-top: 2px;
+  }
+
+  .iptv-toolbar-actions {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .iptv-action-btn {
+    padding: 6px 10px;
+    font-size: 12px;
   }
 }

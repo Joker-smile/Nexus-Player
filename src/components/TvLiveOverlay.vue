@@ -962,6 +962,226 @@ onBeforeUnmount(() => {
   padding-top: 14px;
 }
 
+/* ==================== 手机端自适应 (<=768px) ====================
+   TV 端大字号/大卡片在手机竖屏上过于臃肿：OSD 改为底部紧凑横条，
+   快捷条换行收缩，TV 抽屉与主菜单限制宽度。仅按屏幕宽度生效，
+   不改变任何遥控焦点逻辑。 */
+@media (max-width: 768px) {
+  /* 换台 OSD：底部紧凑横条 */
+  .tv-osd-card {
+    top: auto;
+    left: 12px;
+    right: 12px;
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    min-width: 0;
+    padding: 10px 12px;
+    gap: 10px;
+    border-radius: 12px;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6);
+  }
+
+  .tv-osd-num {
+    font-size: 22px;
+    letter-spacing: 1px;
+    padding-right: 10px;
+  }
+
+  .tv-osd-info {
+    gap: 3px;
+  }
+
+  .tv-osd-name-row {
+    gap: 8px;
+  }
+
+  .tv-osd-logo {
+    width: 20px;
+    height: 20px;
+  }
+
+  .tv-osd-name {
+    font-size: 15px;
+  }
+
+  .tv-osd-live-tag {
+    font-size: 9px;
+    padding: 1px 5px;
+  }
+
+  .tv-osd-sub-row {
+    font-size: 11px;
+    gap: 6px;
+  }
+
+  .tv-osd-codec {
+    font-size: 9px;
+    padding: 1px 4px;
+  }
+
+  .tv-osd-tip {
+    display: none;
+  }
+
+  /* 全屏快捷条：换行收缩，适配窄屏 */
+  .tv-quick-bar {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    transform: none;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border-radius: 14px;
+  }
+
+  .quick-btn {
+    padding: 5px 9px;
+    gap: 4px;
+    font-size: 11px;
+    border-radius: 12px;
+  }
+
+  /* 数字选台卡 */
+  .tv-num-input-card {
+    top: 14px;
+    padding: 9px 18px;
+    gap: 6px;
+    font-size: 17px;
+    border-radius: 12px;
+  }
+
+  .tv-num-val {
+    font-size: 22px;
+    letter-spacing: 2px;
+  }
+
+  /* 频道抽屉：限制宽度，纵向铺满 */
+  .tv-channel-drawer {
+    width: min(86vw, 360px);
+    height: 100dvh;
+  }
+
+  .tv-drawer-header {
+    padding: 16px 12px 10px;
+    gap: 10px;
+  }
+
+  .tv-drawer-title-row {
+    gap: 8px;
+  }
+
+  .tv-drawer-icon {
+    font-size: 18px;
+  }
+
+  .tv-drawer-title {
+    font-size: 17px;
+  }
+
+  .tv-drawer-count {
+    font-size: 10px;
+    padding: 2px 7px;
+  }
+
+  .tv-cat-btn {
+    padding: 6px 11px;
+    border-radius: 7px;
+    font-size: 12px;
+  }
+
+  .tv-drawer-channel-list {
+    padding: 8px 10px;
+    gap: 5px;
+  }
+
+  .tv-drawer-item {
+    padding: 6px 8px;
+    gap: 8px;
+    border-radius: 8px;
+  }
+
+  .tv-item-num {
+    font-size: 12px;
+    min-width: 22px;
+  }
+
+  .tv-item-logo-box {
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    padding: 3px;
+  }
+
+  .tv-item-fallback {
+    font-size: 16px;
+  }
+
+  .tv-item-name {
+    font-size: 13px;
+  }
+
+  .tv-item-meta {
+    font-size: 10.5px;
+    gap: 5px;
+  }
+
+  .tv-item-codec {
+    display: none;
+  }
+
+  .tv-drawer-footer {
+    padding: 9px 12px;
+    font-size: 11px;
+  }
+
+  /* 大屏主菜单：限制宽度 */
+  .tv-main-menu-card {
+    width: calc(100vw - 32px);
+    max-width: 380px;
+    padding: 20px 16px;
+    gap: 14px;
+    border-radius: 18px;
+  }
+
+  .tv-menu-brand {
+    gap: 12px;
+    padding-bottom: 12px;
+  }
+
+  .tv-brand-icon {
+    font-size: 28px;
+  }
+
+  .tv-brand-text h2 {
+    font-size: 19px;
+  }
+
+  .tv-edition-tag {
+    font-size: 11px;
+  }
+
+  .tv-menu-items {
+    gap: 8px;
+  }
+
+  .tv-menu-btn {
+    gap: 12px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+
+  .tv-menu-icon {
+    font-size: 20px;
+  }
+
+  .tv-menu-footer {
+    font-size: 11px;
+    padding-top: 10px;
+  }
+}
+
 /* 动画过渡 */
 .osd-fade-enter-active,
 .osd-fade-leave-active {
