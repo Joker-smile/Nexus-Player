@@ -65,7 +65,8 @@ export function useTvRemote(ctx: TvRemoteContext) {
 
   // 影视点播焦点区域：顶部栏 / 海报网格 / 播放器 / 线路 / 剧集分组 / 剧集网格
   const vodFocusArea = ref<'header' | 'grid' | 'player' | 'line' | 'group' | 'episode'>('grid');
-  const headerFocusKey = ref('nav-vod');
+  // 电视端默认进入直播，顶部栏焦点也直接落在“电视直播”上
+  const headerFocusKey = ref(ctx.currentNavMode.value === 'live' ? 'nav-live' : 'nav-vod');
   const focusedLineIndex = ref(0);
   const focusedGroupIndex = ref(0);
   const focusedEpisodeIndex = ref(0);
@@ -173,6 +174,80 @@ export function useTvRemote(ctx: TvRemoteContext) {
   };
 
   let lastBackTime = 0;
+  /**
+   * 弹窗内的遥控焦点管理：把方向键映射为原生焦点切换，
+   * 让追番 / 历史 / 设置弹窗也能用遥控器操作，而不是只能按返回关闭。
+   */
+  const isElementVisible = (el: HTMLElement): boolean => {
+    if (!el.getClientRects().length) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== 'hidden' && style.display !== 'none';
+  };
+
+  const getVisibleModalOverlay = (): HTMLElement | null => {
+    if (typeof document === 'undefined') return null;
+    return Array.from(document.querySelectorAll<HTMLElement>('.modal-overlay'))
+      .find(isElementVisible) || null;
+  };
+
+  /**
+   * 是否有任何弹窗处于打开状态（设置 / 追番历史 / 投屏等）。
+   * 即使弹窗状态不在 App 的上下文中，也要消费方向键，避免遥控操作穿透到播放器。
+   */
+  const hasVisibleModal = (): boolean => {
+    if (ctx.showLibraryModal.value || ctx.showSettingsModal.value) return true;
+    return getVisibleModalOverlay() !== null;
+  };
+
+  const getModalFocusables = (): HTMLElement[] => {
+    if (typeof document === 'undefined') return [];
+    // 注意：position: fixed 的遮罩层 offsetParent 为 null，不能用 offsetParent 判断可见性
+    const overlay = getVisibleModalOverlay();
+    if (!overlay) return [];
+    // 电视遥控器没有键盘，输入框/下拉框无法操作；跳过它们，避免焦点困在表单里
+    const isTv = TvRemoteService.isTvDevice();
+    const selector = isTv
+      ? 'button:not([disabled]), [role="button"], [tabindex]:not([tabindex="-1"])'
+      : 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.from(overlay.querySelectorAll<HTMLElement>(selector)).filter(isElementVisible);
+  };
+
+  const focusModalElement = (el?: HTMLElement | null) => {
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+
+  const focusFirstModalElement = () => {
+    const list = getModalFocusables();
+    if (list.length > 0) focusModalElement(list[0]);
+  };
+
+  const moveModalFocus = (delta: number) => {
+    const list = getModalFocusables();
+    if (list.length === 0) return;
+    const current = list.indexOf(document.activeElement as HTMLElement);
+    const next = current === -1
+      ? (delta > 0 ? 0 : list.length - 1)
+      : (current + delta + list.length) % list.length;
+    focusModalElement(list[next]);
+  };
+
+  // 弹窗打开后自动把原生焦点放到第一个可操作项，遥控器立即生效。
+  // 用定时器而不是 requestAnimationFrame：电视 WebView / 后台标签页可能暂停 rAF，
+  // 导致焦点永远停在 BODY，遥控器按键全部失效。
+  watch([ctx.showLibraryModal, ctx.showSettingsModal], ([lib, settings]) => {
+    if (!lib && !settings) return;
+    nextTick(() => {
+      focusFirstModalElement();
+      setTimeout(focusFirstModalElement, 80);
+      setTimeout(() => {
+        // 若首项在电视上不可聚焦（例如纯展示元素），兜底落到关闭按钮
+        if (document.activeElement === document.body) focusFirstModalElement();
+      }, 240);
+    });
+  });
+
   const handleTvExitApp = () => {
     ctx.flushHistory();
     const now = Date.now();
@@ -362,20 +437,40 @@ export function useTvRemote(ctx: TvRemoteContext) {
   /** 注册遥控按键监听，返回注销函数 */
   const setupTvRemoteKeys = (): (() => void) => {
     return TvRemoteService.onKey((e: TvKeyEvent) => {
-      // 0. 弹窗打开时优先处理返回键，避免遥控操作穿透到直播/点播页面
-      if (ctx.showLibraryModal.value) {
+      // 0. 弹窗打开时：方向键在弹窗内移动焦点，OK 触发点击，返回关闭。
+      //    所有按键都在这里消费，避免遥控操作穿透到播放器（画面乱跳 / 误调音量）。
+      if (hasVisibleModal()) {
         if (e.action === 'BACK') {
-          ctx.showLibraryModal.value = false;
+          if (ctx.showLibraryModal.value || ctx.showSettingsModal.value) {
+            ctx.showLibraryModal.value = false;
+            ctx.showSettingsModal.value = false;
+          } else {
+            // 其他弹窗（如投屏）不在 App 上下文中，直接点击它的关闭按钮
+            const overlay = getVisibleModalOverlay();
+            const closeBtn = overlay?.querySelector<HTMLElement>(
+              '.close-modal-btn, .close-btn, .modal-close, [data-close]'
+            );
+            if (closeBtn) closeBtn.click();
+          }
           return true;
         }
-        return false;
-      }
-      if (ctx.showSettingsModal.value) {
-        if (e.action === 'BACK') {
-          ctx.showSettingsModal.value = false;
+        if (e.action === 'LEFT' || e.action === 'UP') {
+          moveModalFocus(-1);
           return true;
         }
-        return false;
+        if (e.action === 'RIGHT' || e.action === 'DOWN') {
+          moveModalFocus(1);
+          return true;
+        }
+        if (e.action === 'OK') {
+          const active = document.activeElement as HTMLElement | null;
+          // 输入框在电视上不弹出软键盘，OK 直接跳过，避免误触
+          if (active && active.tagName !== 'INPUT' && active.tagName !== 'TEXTAREA') {
+            active.click();
+          }
+          return true;
+        }
+        return true;
       }
 
       // 0.1 直播主菜单打开时，所有按键交给主菜单组件处理
@@ -398,6 +493,12 @@ export function useTvRemote(ctx: TvRemoteContext) {
             vodFocusArea.value = 'grid';
             liveFocusArea.value = 'cat';
             syncLiveCategoryFocus();
+          } else if (ctx.activeVideo.value) {
+            // 正在点播时，顶部栏正下方就是播放器，优先回到播放器
+            vodFocusArea.value = 'player';
+            nextTick(() => {
+              document.querySelector('.player-left')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            });
           } else {
             vodFocusArea.value = 'grid';
             scrollToFocusedVod();
@@ -557,8 +658,18 @@ export function useTvRemote(ctx: TvRemoteContext) {
             return true;
           }
 
-          // 播放器焦点：方向键交给 PlayerView 处理快进/快退与音量
+          // 播放器焦点：左右键交给 PlayerView 快进/快退，上下键用于返回顶部栏与进入选集
           if (area === 'player') {
+            if (e.action === 'UP') {
+              // 全屏时仍由播放器处理，避免全屏状态下误跳出
+              if (typeof document !== 'undefined' && document.fullscreenElement) return false;
+              vodFocusArea.value = 'header';
+              if (!headerFocusKeys.value.includes(headerFocusKey.value)) {
+                headerFocusKey.value = 'nav-vod';
+              }
+              scrollHeaderFocusIntoView();
+              return true;
+            }
             if (e.action === 'OK' || (e.action === 'DOWN' && ctx.epGroups.value.length > 0)) {
               // 全屏时先退出全屏，否则右侧选集面板会被播放器完全遮挡
               if (typeof document !== 'undefined' && document.fullscreenElement) {
@@ -591,6 +702,9 @@ export function useTvRemote(ctx: TvRemoteContext) {
                 vodFocusArea.value = 'group';
                 scrollFocusedGroupIntoView();
               } else {
+                // 收敛到当前分组的合法范围，避免索引越界导致无焦点可选中
+                const epCount = ctx.activeGroupEpisodes.value.length;
+                focusedEpisodeIndex.value = Math.min(focusedEpisodeIndex.value, Math.max(epCount - 1, 0));
                 vodFocusArea.value = 'episode';
                 scrollFocusedEpisodeIntoView();
               }

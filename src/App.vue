@@ -592,8 +592,10 @@ const currentPage = ref(1);
 const currentSectionTitle = ref('全网最近更新 (瀑布流预加载)');
 
 // 导航主模式：影视点播 (vod) 或 电视直播 (live)
+// 电视端（Android TV / 电视盒子）开机默认进入电视直播，手机与桌面端沿用上次模式
+const isTvDevice = TvRemoteService.isTvDevice();
 const savedNavMode = typeof localStorage !== 'undefined' ? localStorage.getItem('NEXUS_LAST_MODE') as ('vod' | 'live') | null : null;
-const currentNavMode = ref<'vod' | 'live'>(savedNavMode || 'vod');
+const currentNavMode = ref<'vod' | 'live'>(isTvDevice ? 'live' : (savedNavMode || 'vod'));
 
 // TV 全屏与焦点管理状态（先声明占位，待 useTvRemote 装配后重新指向）
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -1487,7 +1489,7 @@ onMounted(() => {
     loading.value = false;
   }
 
-  const restored = restorePlayingState();
+  const restored = isTvDevice ? false : restorePlayingState();
   fetchLiveChannels().then(() => {
     // 只有用户上次停留在直播模式时才自动播放首个频道，尊重“影视点播”偏好
     if (

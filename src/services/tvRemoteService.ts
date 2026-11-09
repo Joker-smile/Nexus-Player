@@ -29,6 +29,30 @@ export class TvRemoteService {
   public static isTvMode = ref(true); // 默认电视专版开启 TV 遥控模式
 
   /**
+   * 是否为电视设备（Android TV / 电视盒子）。
+   * 电视 WebView 没有触摸屏，navigator.maxTouchPoints 为 0；手机/平板则为 1 以上。
+   * 仅原生端生效，桌面 Electron 与浏览器不受影响。
+   */
+  public static isTvDevice(): boolean {
+    if (typeof window === 'undefined' || !Capacitor.isNativePlatform()) return false;
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    // 常见电视 / 盒子 UA 兜底（部分设备会错误上报触摸点）
+    if (/(Android TV|GoogleTV|Google TV|BRAVIA|AFT[A-Z0-9]|NVIDIA SHIELD|SHIELD Android TV|MiBOX|Mi TV|MIBOX|Leanback|TV Box)/i.test(ua)) {
+      return true;
+    }
+    const maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0;
+    // 原生 Android 且无触摸点 → 电视 / 盒子
+    if (maxTouchPoints === 0) return true;
+    // 少数电视 WebView 会错误上报 1 个触摸点：没有粗指针也没有精确指针时仍判定为电视
+    try {
+      const coarse = window.matchMedia('(pointer: coarse)').matches;
+      const fine = window.matchMedia('(pointer: fine)').matches;
+      if (!coarse && !fine) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  /**
    * 初始化全局按键监听与 Android 返回键拦截
    */
   public static init() {
@@ -68,6 +92,15 @@ export class TvRemoteService {
    * 分发 TV 动作给订阅者 (栈顶优先，若处理者返回 true 则阻断冒泡)
    */
   public static dispatch(event: TvKeyEvent): boolean {
+    // 原生返回键不经过 keydown，输入框聚焦时先退出编辑，避免遥控方向键一直被困在输入框里
+    if (event.action === 'BACK' && typeof document !== 'undefined') {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+        activeEl.blur();
+        return true;
+      }
+    }
+
     for (let i = this.handlers.length - 1; i >= 0; i--) {
       const consumed = this.handlers[i](event);
       if (consumed) {
@@ -81,15 +114,22 @@ export class TvRemoteService {
    * 全局键盘/遥控器 KeyDown 统一处理器
    */
   private static handleKeyDown = (e: KeyboardEvent) => {
-    // 如果当前焦点位于文本输入框，则允许原生打字，不拦截
-    const activeEl = document.activeElement;
+    // 如果当前焦点位于文本输入框，则允许原生打字
+    const activeEl = document.activeElement as HTMLElement | null;
     if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
       if (e.key === 'Escape') {
-        (activeEl as HTMLElement).blur();
+        activeEl.blur();
         e.preventDefault();
         e.stopPropagation();
+        return;
       }
-      return;
+      // 电视遥控器没有鼠标：方向键应先退出输入框，并立即用于页面导航（一次按键生效）
+      const isArrowKey = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key);
+      if (this.isTvDevice() && isArrowKey) {
+        activeEl.blur();
+      } else {
+        return;
+      }
     }
 
     let action: TvAction | null = null;
@@ -97,27 +137,34 @@ export class TvRemoteService {
 
     const key = e.key;
     const keyCode = e.keyCode || e.which;
+    const code = e.code || '';
 
     switch (key) {
       case 'ArrowUp':
       case 'Up':
+      case 'DPAD_UP':
         action = 'UP';
         break;
       case 'ArrowDown':
       case 'Down':
+      case 'DPAD_DOWN':
         action = 'DOWN';
         break;
       case 'ArrowLeft':
       case 'Left':
+      case 'DPAD_LEFT':
         action = 'LEFT';
         break;
       case 'ArrowRight':
       case 'Right':
+      case 'DPAD_RIGHT':
         action = 'RIGHT';
         break;
       case 'Enter':
       case 'Select':
       case 'Ok':
+      case 'OK':
+      case 'DPAD_CENTER':
         action = 'OK';
         break;
       case 'Escape':
@@ -145,15 +192,20 @@ export class TvRemoteService {
         break;
     }
 
-    // Android 遥控特定物理键码补全兜底
+    // 物理键码补全兜底（部分电视 WebView 只给 keyCode，不给可读的 e.key）
     if (!action) {
-      if (keyCode === 19) action = 'UP';           // KEYCODE_DPAD_UP
-      else if (keyCode === 20) action = 'DOWN';    // KEYCODE_DPAD_DOWN
-      else if (keyCode === 21) action = 'LEFT';    // KEYCODE_DPAD_LEFT
-      else if (keyCode === 22) action = 'RIGHT';   // KEYCODE_DPAD_RIGHT
-      else if (keyCode === 23 || keyCode === 66) action = 'OK'; // KEYCODE_DPAD_CENTER / ENTER
-      else if (keyCode === 4) action = 'BACK';      // KEYCODE_BACK
-      else if (keyCode === 82) action = 'MENU';     // KEYCODE_MENU
+      if (keyCode === 38 || keyCode === 19) action = 'UP';       // ArrowUp / KEYCODE_DPAD_UP
+      else if (keyCode === 40 || keyCode === 20) action = 'DOWN'; // ArrowDown / KEYCODE_DPAD_DOWN
+      else if (keyCode === 37 || keyCode === 21) action = 'LEFT'; // ArrowLeft / KEYCODE_DPAD_LEFT
+      else if (keyCode === 39 || keyCode === 22) action = 'RIGHT';// ArrowRight / KEYCODE_DPAD_RIGHT
+      else if (keyCode === 13 || keyCode === 23 || keyCode === 66) action = 'OK'; // Enter / DPAD_CENTER
+      else if (keyCode === 4) action = 'BACK';                    // KEYCODE_BACK
+      else if (keyCode === 82) action = 'MENU';                   // KEYCODE_MENU
+      else if (code === 'ArrowUp') action = 'UP';
+      else if (code === 'ArrowDown') action = 'DOWN';
+      else if (code === 'ArrowLeft') action = 'LEFT';
+      else if (code === 'ArrowRight') action = 'RIGHT';
+      else if (code === 'Enter' || code === 'NumpadEnter') action = 'OK';
     }
 
     if (action) {

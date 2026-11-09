@@ -764,11 +764,14 @@
   opacity: 0.6;
 }
 
-/* 🖥️ 电视 / 小尺寸桌面横屏：压缩顶部栏间距，避免品牌文字换行与搜索框遮盖操作按钮 */
+/* 🖥️ 电视 / 小尺寸横屏（1080P 电视 WebView 常见为 960px 宽）：
+   头部允许换行，按钮不再挤压/文字不再折行；放不下时操作按钮自动落到第二行。 */
 @media (min-width: 901px) and (max-width: 1280px) {
   .app-header {
-    padding: 8px 14px;
-    gap: 8px;
+    padding: 8px 16px;
+    gap: 8px 10px;
+    flex-wrap: wrap;
+    align-content: center;
   }
 
   .logo-text h1 {
@@ -778,34 +781,57 @@
   .nav-mode-tabs {
     gap: 4px;
     padding: 3px;
+    order: 2;
   }
 
   .nav-tab-btn {
-    padding: 6px 10px;
-    font-size: 12px;
+    padding: 7px 12px;
+    font-size: 13px;
   }
 
   .search-box {
-    min-width: 100px;
-    padding-left: 12px;
+    order: 3;
+    flex: 1 1 220px;
+    min-width: 160px;
+    max-width: none;
+    padding-left: 14px;
   }
 
   .search-box input {
-    font-size: 12px;
+    font-size: 13px;
   }
 
   .search-btn {
-    min-width: 56px;
-    padding: 0 10px;
+    min-width: 60px;
+    padding: 0 12px;
   }
 
   .header-actions {
-    gap: 6px;
+    order: 4;
+    gap: 8px;
+    margin-left: auto;
   }
 
   .header-actions .icon-btn {
-    padding: 6px 10px;
-    font-size: 11px;
+    padding: 7px 12px;
+    font-size: 12px;
+  }
+
+  .app-body {
+    padding: 0 18px 32px;
+  }
+
+  .video-grid {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 16px;
+  }
+}
+
+/* 点播模式（有搜索框）在较窄的电视上直接把操作按钮放到第二行，避免与搜索框抢空间 */
+@media (min-width: 901px) and (max-width: 1100px) {
+  .search-box ~ .header-actions {
+    flex-basis: 100%;
+    justify-content: flex-end;
   }
 }
 
@@ -814,23 +840,37 @@
   .app-header {
     height: auto;
     padding: 10px 14px;
-    flex-direction: column;
-    gap: 10px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    grid-template-areas:
+      "brand nav"
+      "search search"
+      "actions actions";
+    align-items: center;
+    gap: 8px 10px;
     position: relative;
     top: 0;
   }
 
   .brand {
-    width: 100%;
-    justify-content: space-between;
+    grid-area: brand;
+    width: auto;
+    justify-content: flex-start;
+  }
+
+  .nav-mode-tabs {
+    grid-area: nav;
+    justify-self: end;
   }
 
   .search-box {
+    grid-area: search;
     width: 100%;
     height: 38px;
   }
 
   .header-actions {
+    grid-area: actions;
     width: 100%;
     justify-content: space-between;
     overflow-x: auto;
@@ -1448,6 +1488,18 @@
   color: #141414 !important;
 }
 
+/* 弹窗内的遥控焦点（追番 / 历史 / 设置） */
+.modal-overlay button:focus-visible,
+.modal-overlay input:focus-visible,
+.modal-overlay select:focus-visible,
+.modal-overlay textarea:focus-visible,
+.modal-overlay [tabindex]:focus-visible {
+  outline: 3px solid #c8933c !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 18px rgba(200, 147, 60, 0.65) !important;
+  border-radius: 8px;
+}
+
 /* 播放器下方详情与工具条 */
 .iptv-channel-toolbar {
   padding: 16px 20px;
@@ -1669,4 +1721,49 @@
 .toast-fade-leave-to {
   opacity: 0;
   transform: translate(-50%, 15px);
+}
+
+/* ==================== 电视横屏最终布局覆盖（必须放在基础样式之后） ====================
+   1080P 电视 WebView 常见 CSS 视口为 960×540：直播播放器与工具条按可视高度收敛，
+   保证画面、标题与按钮不需要滚动即可完整显示。 */
+@media (min-width: 901px) and (max-width: 1280px) {
+  .iptv-sidebar {
+    width: 320px;
+    min-width: 280px;
+    max-width: 320px;
+    top: 12px;
+  }
+
+  .iptv-player-frame {
+    height: calc(100vh - 250px);
+    min-height: 240px;
+  }
+
+  .iptv-channel-toolbar {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .iptv-current-title-row h2 {
+    font-size: 16px;
+  }
+
+  .iptv-current-desc {
+    display: none;
+  }
+
+  .iptv-action-btn {
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+
+  /* 点播播放区同样按可视高度收敛，避免选集面板被顶出屏幕 */
+  .active-player-section {
+    height: clamp(320px, calc(100vh - 170px), 620px);
+    margin-bottom: 16px;
+  }
+
+  .episodes-selector {
+    height: 200px;
+  }
 }
