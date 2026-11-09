@@ -1488,12 +1488,13 @@
   color: #141414 !important;
 }
 
-/* 弹窗内的遥控焦点（追番 / 历史 / 设置） */
-.modal-overlay button:focus-visible,
-.modal-overlay input:focus-visible,
-.modal-overlay select:focus-visible,
-.modal-overlay textarea:focus-visible,
-.modal-overlay [tabindex]:focus-visible {
+/* 弹窗内的遥控焦点（追番 / 历史 / 设置）——用 :focus 而非 :focus-visible，
+   兼容老旧的电视 WebView（部分盒子内核不支持 :focus-visible） */
+.modal-overlay button:focus,
+.modal-overlay input:focus,
+.modal-overlay select:focus,
+.modal-overlay textarea:focus,
+.modal-overlay [tabindex]:focus {
   outline: 3px solid #c8933c !important;
   outline-offset: 3px;
   box-shadow: 0 0 18px rgba(200, 147, 60, 0.65) !important;
