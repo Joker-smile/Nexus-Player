@@ -15,15 +15,11 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: nowrap;
-  position: sticky;
-  top: 0;
+  /* 不再悬浮：导航栏随页面滚动，下滑时自然移出视口（与 v.qq.com 一致） */
+  position: relative;
   z-index: 100;
   border-radius: 0 0 var(--radius-md) var(--radius-md);
   margin-bottom: 20px;
-}
-
-.is-electron .app-header {
-  top: 38px;
 }
 
 .brand {

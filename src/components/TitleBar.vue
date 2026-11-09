@@ -98,6 +98,9 @@ const toggleAlwaysOnTop = async () => {
 
 <style scoped>
 .titlebar-container {
+  /* 常驻顶部：滚动页面时窗口控制按钮（最小化/关闭）始终可用 */
+  position: sticky;
+  top: 0;
   height: 38px;
   background: rgba(20, 20, 20, 0.95);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -106,7 +109,6 @@ const toggleAlwaysOnTop = async () => {
   justify-content: space-between;
   user-select: none;
   z-index: 9999;
-  position: relative;
 }
 
 .drag-region {
