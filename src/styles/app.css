@@ -855,16 +855,16 @@
 @media (max-width: 900px) {
   .app-header {
     height: auto;
-    padding: 10px 14px;
+    padding: 7px 12px;
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      "brand nav"
-      "search search"
-      "actions actions";
+      "brand actions"
+      "nav nav"
+      "search search";
     align-items: center;
     align-content: center;
-    gap: 8px 10px;
+    gap: 6px 10px;
     position: relative;
     top: 0;
   }
@@ -872,25 +872,71 @@
   /* 直播模式没有搜索框：去掉空的搜索行，顶部栏更紧凑、上下对齐 */
   .app-header.is-live-mode {
     grid-template-areas:
-      "brand nav"
-      "actions actions";
+      "brand actions"
+      "nav nav";
   }
 
   .app-header .brand {
-    min-height: 40px;
+    min-height: 34px;
     align-self: center;
   }
 
   .brand {
     grid-area: brand;
     width: auto;
+    min-width: 0;
     justify-content: flex-start;
+    gap: 8px;
   }
 
+  .brand .logo-icon {
+    font-size: 22px;
+  }
+
+  /* 手机端也保留产品名，避免只剩一个图标 + 版本号 */
+  .brand .logo-text {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .brand .logo-text h1 {
+    font-size: 15px;
+    letter-spacing: -0.3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .logo-version {
+    font-size: 9.5px;
+    padding: 2px 6px;
+  }
+
+  /* 模式切换独占一行：两个等宽分段按钮，永远不会折行 */
   .nav-mode-tabs {
     grid-area: nav;
-    justify-self: end;
-    align-self: center;
+    justify-self: stretch;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 3px;
+    border-radius: 999px;
+  }
+
+  .nav-tab-btn {
+    width: 100%;
+    justify-content: center;
+    white-space: nowrap;
+    padding: 7px 4px;
+    font-size: 12.5px;
+    border-radius: 999px;
+  }
+
+  .live-dot-badge {
+    font-size: 8px;
+    padding: 0 4px;
+    margin-left: 2px;
   }
 
   .search-box {
@@ -900,20 +946,43 @@
     height: 38px;
   }
 
+  /* 右侧操作按钮改为紧凑圆形图标按钮，文字标签收起，角标钉在右上角 */
   .header-actions {
     grid-area: actions;
-    width: 100%;
-    justify-content: space-between;
-    overflow-x: auto;
-    padding-bottom: 2px;
+    width: auto;
+    justify-content: flex-end;
+    gap: 6px;
+    overflow: visible;
+    padding-bottom: 0;
   }
 
   .header-actions .icon-btn {
-    flex: 1;
+    position: relative;
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 50%;
     justify-content: center;
-    white-space: nowrap;
-    padding: 6px 10px;
-    font-size: 11px;
+    font-size: 15px;
+    line-height: 1;
+  }
+
+  .header-actions .icon-btn .btn-label {
+    display: none;
+  }
+
+  .header-actions .icon-btn .nav-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 3px;
+    border-radius: 8px;
+    font-size: 9px;
+    line-height: 15px;
+    text-align: center;
   }
 
   .app-body {
@@ -1701,26 +1770,10 @@
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
 }
 
-/* 平板与移动端头部防重叠防挤压适配 */
-@media (max-width: 900px) {
-  .app-header {
-    padding: 0 12px;
-    gap: 8px;
-  }
+/* 超窄手机（<350px）：品牌只留图标 + 版本号，给右侧操作按钮腾出空间 */
+@media (max-width: 349px) {
   .brand .logo-text {
     display: none;
-  }
-  .header-actions .icon-btn {
-    padding: 6px 10px;
-    font-size: 11px;
-  }
-}
-
-/* 平板竖屏（600–900px）：logo 文字与导航左右呼应，顶部第一行不再空荡 */
-@media (min-width: 600px) and (max-width: 900px) {
-  .brand .logo-text {
-    display: flex;
-    align-items: center;
   }
 }
 
@@ -1729,7 +1782,8 @@
   .iptv-root-layout {
     flex-direction: column;
     align-items: stretch;
-    min-height: auto;
+    /* 让直播内容至少撑满一屏：145px = 顶部栏(95) + 顶栏外边距(20) + 页面底部留白(30) */
+    min-height: calc(100vh - 145px);
   }
 
   .iptv-main-stage {
@@ -1740,6 +1794,7 @@
 
   .iptv-player-container {
     width: 100%;
+    flex: 0 0 auto;
   }
 
   /* 直播播放器窗口：必须给出“确定高度”，不能用 height:auto + aspect-ratio。
@@ -1756,6 +1811,153 @@
 
   .iptv-sidebar {
     order: 2;
+  }
+}
+
+/* ==================== 手机 / 平板：播放器下方“频道速选” ====================
+   竖屏窗口底部原本会留出一大片空白，这里用同分类频道的快捷入口填满：
+   点一下直接换台，“全部频道 ›”仍然打开原有底部抽屉；桌面与 TV 端不显示。 */
+.mobile-live-quick {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .mobile-live-quick {
+    display: flex;
+    flex-direction: column;
+    /* 填满播放器下方的剩余空间，但最高 560px：行高保持在 ~44-90px，避免卡片被拉得过于空旷 */
+    flex: 1 1 auto;
+    max-height: 560px;
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: var(--radius-lg);
+    background: rgba(26, 27, 29, 0.75);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .mobile-quick-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .mobile-quick-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text-main);
+    white-space: nowrap;
+  }
+
+  .mobile-quick-cat {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    color: #d6a54c;
+    background: rgba(200, 147, 60, 0.12);
+    border: 1px solid rgba(200, 147, 60, 0.3);
+    white-space: nowrap;
+  }
+
+  .mobile-quick-all {
+    margin-left: auto;
+    padding: 4px 0;
+    background: transparent;
+    border: none;
+    color: #d6a54c;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .mobile-quick-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(44px, 1fr);
+    gap: 8px;
+    flex: 1;
+    align-content: start;
+  }
+
+  .mobile-quick-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 7px 9px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 12px;
+    color: #cfd4dc;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  }
+
+  .mobile-quick-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .mobile-quick-item.is-active {
+    background: rgba(200, 147, 60, 0.16);
+    border-color: rgba(200, 147, 60, 0.5);
+    color: #ffffff;
+  }
+
+  .mobile-quick-logo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.55);
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+
+  .mobile-quick-logo img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .mobile-quick-fallback {
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  .mobile-quick-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobile-quick-playing {
+    flex-shrink: 0;
+    padding: 1px 5px;
+    border-radius: 6px;
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #141414;
+    background: #c8933c;
+  }
+}
+
+/* 平板竖屏：频道速选随宽度增加列数，避免卡片被拉得过宽 */
+@media (min-width: 600px) and (max-width: 799px) {
+  .mobile-quick-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 800px) and (max-width: 900px) {
+  .mobile-quick-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 

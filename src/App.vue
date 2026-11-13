@@ -72,14 +72,14 @@
           :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'settings' }"
           @click="showSettingsModal = true"
           title="配置视频源"
-        >⚙️ 设置</button>
+        >⚙️ <span class="btn-label">设置</span></button>
         <button
           class="icon-btn fav-btn"
           :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'favorites' }"
           @click="openFavoritesModal"
           title="查看我的追番收藏"
         >
-          ❤️ 追番 <span class="nav-badge">{{ favoritesCount }}</span>
+          ❤️ <span class="btn-label">追番</span> <span class="nav-badge">{{ favoritesCount }}</span>
         </button>
         <button
           class="icon-btn history-btn"
@@ -87,7 +87,7 @@
           @click="openHistoryModal"
           title="查看观看历史记录"
         >
-          🕒 历史 <span class="nav-badge" v-if="historyCount > 0">{{ historyCount }}</span>
+          🕒 <span class="btn-label">历史</span> <span class="nav-badge" v-if="historyCount > 0">{{ historyCount }}</span>
         </button>
         <button
           v-if="currentNavMode === 'vod'"
@@ -95,7 +95,7 @@
           :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'latest' }"
           @click="goHome"
           title="刷新全网最新更新"
-        >✨ 最近更新</button>
+        >✨ <span class="btn-label">最近更新</span></button>
       </div>
     </header>
 
@@ -414,7 +414,8 @@
         <!-- 右侧：电视播放舞台 -->
         <section class="iptv-main-stage">
           <!-- 正在播放频道 -->
-          <div v-if="activeVideo && isLivePlayback" class="iptv-player-container">
+          <template v-if="activeVideo && isLivePlayback">
+          <div class="iptv-player-container">
             <div class="iptv-player-frame">
               <PlayerView
                 :key="currentLiveChannel ? `${currentLiveChannel.id}_${liveStreamVersion}` : 'none'"
@@ -461,6 +462,32 @@
               </div>
             </div>
           </div>
+
+          <!-- 手机 / 平板：播放器下方频道速选（填充竖屏空余空间，点一下直接换台） -->
+          <div class="mobile-live-quick" v-if="!isLiveFullscreen && currentLiveChannel && quickLiveChannels.length > 0">
+            <div class="mobile-quick-head">
+              <span class="mobile-quick-title">📺 频道速选</span>
+              <span class="mobile-quick-cat">{{ selectedLiveCategory }}</span>
+              <button class="mobile-quick-all" @click="showMobileLiveSheet = true">全部频道 ›</button>
+            </div>
+            <div class="mobile-quick-grid">
+              <button
+                v-for="ch in quickLiveChannels"
+                :key="`quick_${ch.id}`"
+                class="mobile-quick-item"
+                :class="{ 'is-active': currentLiveChannel?.id === ch.id }"
+                @click="playLiveChannel(ch)"
+              >
+                <span class="mobile-quick-logo">
+                  <img v-if="ch.logo" :src="ch.logo" :alt="ch.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
+                  <span v-else class="mobile-quick-fallback">📺</span>
+                </span>
+                <span class="mobile-quick-name" :title="ch.name">{{ ch.name }}</span>
+                <span class="mobile-quick-playing" v-if="currentLiveChannel?.id === ch.id">播放中</span>
+              </button>
+            </div>
+          </div>
+          </template>
 
           <!-- 未选择频道待机画面 -->
           <div v-else class="iptv-standby-screen glass-panel">
@@ -877,6 +904,22 @@ const sidebarFilteredChannels = computed(() => {
     c.name.toLowerCase().includes(kw) || 
     (c.intro && c.intro.toLowerCase().includes(kw))
   );
+});
+
+// 手机 / 平板端“频道速选”网格：当前分类下最多 12 个频道，正在播放的频道固定排第一。
+// 列数随窗口宽度变化（2/3/4 列），行数保持在 4-6 行，避免拉伸过高或页面溢出。
+const quickChannelCount = ref(12);
+const updateQuickChannelCount = () => {
+  const w = typeof window !== 'undefined' ? window.innerWidth : 900;
+  // <600px：2 列 × 6 行；600-799px：3 列 × 4 行；>=800px：4 列 × 5 行
+  quickChannelCount.value = w >= 800 ? 20 : 12;
+};
+const quickLiveChannels = computed(() => {
+  const list = filteredLiveChannels.value;
+  const current = currentLiveChannel.value;
+  const count = quickChannelCount.value;
+  if (!current) return list.slice(0, count);
+  return [current, ...list.filter(ch => ch.id !== current.id)].slice(0, count);
 });
 
 // 点击播放直播频道 (自动获取直链并在右侧播放窗口即时呈现)
@@ -1565,7 +1608,9 @@ onMounted(() => {
   }
 
   window.addEventListener('scroll', handleScroll, { passive: true });
+  window.addEventListener('resize', updateQuickChannelCount);
   document.addEventListener('visibilitychange', handleVisibilityChange);
+  updateQuickChannelCount();
 });
 
 const handleVisibilityChange = () => {
@@ -1581,6 +1626,7 @@ onBeforeUnmount(() => {
     unregisterTvRemote();
   }
   window.removeEventListener('scroll', handleScroll);
+  window.removeEventListener('resize', updateQuickChannelCount);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   if (scrollRaf) {
     cancelAnimationFrame(scrollRaf);
