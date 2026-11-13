@@ -1742,12 +1742,16 @@
     width: 100%;
   }
 
+  /* 直播播放器窗口：必须给出“确定高度”，不能用 height:auto + aspect-ratio。
+     旧版 Android WebView（华为平板自由窗口）不会把 aspect-ratio 推导出的高度
+     当成百分比基准，子元素 height:100% 会退化为 0，于是出现“只有声音、画面全黑”，
+     而全屏因为显式 height:100vh 反而正常。这里与 .player-left 用同一套 16:9 方案。 */
   .iptv-player-frame {
     width: 100%;
-    height: auto;
-    aspect-ratio: 16 / 9;
-    min-height: 0;
+    height: 56.25vw;
+    min-height: 200px;
     max-height: 60vh;
+    aspect-ratio: auto;
   }
 
   .iptv-sidebar {

@@ -1037,6 +1037,22 @@ onBeforeUnmount(() => {
   }
 }
 
+/* 直播窗口内（.iptv-player-frame）：用绝对定位铺满父容器，
+   不再依赖“父容器高度 -> height:100%”的百分比链。
+   华为平板等旧版 Android WebView 在父容器高度来自 aspect-ratio 时会把
+   这条链算成 0，导致直播只有声音没有画面。点播区域（.player-left）不在此列。 */
+.iptv-player-frame .player-container {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: auto;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 .player-error-mask {
   position: absolute;
   inset: 0;
