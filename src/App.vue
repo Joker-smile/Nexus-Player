@@ -16,6 +16,7 @@
         <div class="logo-text">
           <h1>Nexus Player</h1>
         </div>
+        <span class="logo-version" title="当前版本">v{{ appVersion }}</span>
       </div>
 
       <!-- 核心导航模式切换 -->
@@ -199,7 +200,7 @@
                 >
                   <img v-if="ch.logo" :src="ch.logo" class="live-ch-logo" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
                   <span class="live-ch-name" :title="ch.name">{{ ch.name }}</span>
-                  <span class="live-ch-codec" v-if="ch.codec">{{ ch.codec }}</span>
+                  <span class="live-ch-codec" :class="{ 'is-hevc': isHevcLabel(ch.codec) }" v-if="ch.codec">{{ ch.codec }}</span>
                 </button>
               </div>
             </div>
@@ -400,7 +401,7 @@
                 </div>
               </div>
               <div class="iptv-item-status">
-                <span class="iptv-codec-badge" v-if="ch.codec">{{ ch.codec }}</span>
+                <span class="iptv-codec-badge" :class="{ 'is-hevc': isHevcLabel(ch.codec) }" v-if="ch.codec">{{ ch.codec }}</span>
                 <span class="iptv-switching-tag" v-if="switchingChannelId === ch.id">连接中...</span>
                 <div class="iptv-sound-wave" v-else-if="currentLiveChannel?.id === ch.id">
                   <span></span><span></span><span></span>
@@ -426,11 +427,13 @@
                 :initialTime="currentInitialTime"
                 :isLive="true"
                 :liveChannelId="currentLiveChannel?.id"
+                :liveCodec="currentLiveChannel?.codec"
                 @close="closeLivePlayer"
                 @autoSwitchLine="handleAutoSwitchLine"
                 @switchLine="switchLine"
                 @timeUpdate="handleTimeUpdate"
                 @refreshLiveStream="handleRefreshLiveStream"
+                @requestChannelSwitch="switchToH264Channel"
               />
             </div>
 
@@ -441,7 +444,7 @@
                   <h2>{{ currentLiveChannel.name }}</h2>
                   <span class="iptv-live-tag">LIVE 直播中</span>
                   <span class="iptv-cat-tag">{{ currentLiveChannel.category }}</span>
-                  <span class="iptv-codec-tag" v-if="currentLiveChannel.codec">{{ currentLiveChannel.codec }}</span>
+                  <span class="iptv-codec-tag" :class="{ 'is-hevc': isHevcLabel(currentLiveChannel.codec) }" v-if="currentLiveChannel.codec">{{ currentLiveChannel.codec }}</span>
                 </div>
                 <p class="iptv-current-desc">{{ currentLiveChannel.intro || '实时光纤直播专线 · 极速高清' }}</p>
               </div>
@@ -597,6 +600,12 @@ import { lockLandscape, unlockOrientation, setImmersive } from './services/scree
 
 // 播放器内核（ArtPlayer + Hls.js）按需加载，避免拖慢首屏
 const PlayerView = defineAsyncComponent(() => import('./components/PlayerView.vue'));
+
+// 当前版本号（构建时由 vite.config.ts 从 package.json 注入）
+const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
+
+// 判断频道编码是否为 HEVC/H.265（用于在频道列表中用醒目颜色提示，避免选中后只有声音）
+const isHevcLabel = (codec?: string) => /h\.?265|hevc|hvc1|hev1/i.test(codec || '');
 
 // 响应式状态
 const isElectron = ref(typeof window !== 'undefined' && Boolean(window.electronAPI));
@@ -944,6 +953,24 @@ const showLiveErrorToast = (msg: string) => {
     lastHdripThrottleToastAt = now;
   }
   showToast(msg, 3500);
+};
+
+// 当前设备无法解码 HEVC 时：自动切到同分类中最近的 H.264 频道
+const switchToH264Channel = () => {
+  const list = filteredLiveChannels.value;
+  if (!list.length) return;
+  const currentId = currentLiveChannel.value?.id;
+  const isH264 = (codec?: string) => !codec || !/h\.?265|hevc|hvc1|hev1/i.test(codec);
+  const start = Math.max(0, list.findIndex(c => c.id === currentId));
+  for (let step = 1; step <= list.length; step++) {
+    const candidate = list[(start + step) % list.length];
+    if (candidate.id !== currentId && isH264(candidate.codec)) {
+      showToast(`已切换到 H.264 频道：${candidate.name}`, 2500);
+      playLiveChannel(candidate);
+      return;
+    }
+  }
+  showToast('当前分类下没有可用的 H.264 频道，请切换其他分类再试', 3000);
 };
 
 // 自动或手动强制刷新频道直链

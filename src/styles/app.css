@@ -54,6 +54,22 @@
   white-space: nowrap;
 }
 
+/* 品牌名旁的版本徽标：手机端品牌文字隐藏时也保留，方便确认当前安装包版本 */
+.logo-version {
+  align-self: center;
+  flex-shrink: 0;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  color: #d6a54c;
+  background: rgba(200, 147, 60, 0.12);
+  border: 1px solid rgba(200, 147, 60, 0.35);
+}
+
 .search-box {
   display: flex;
   align-items: center;
@@ -1373,6 +1389,18 @@
   font-weight: 600;
 }
 
+/* HEVC/H.265 频道在 Android WebView 上可能无法解码视频，用醒目颜色提前提示 */
+.iptv-codec-badge.is-hevc,
+.iptv-codec-tag.is-hevc {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.live-ch-codec.is-hevc {
+  color: #fca5a5;
+}
+
 /* 正在播放的动态跳动音频波形动画 */
 .iptv-sound-wave {
   display: flex;
@@ -1691,7 +1719,8 @@
 /* 平板竖屏（600–900px）：logo 文字与导航左右呼应，顶部第一行不再空荡 */
 @media (min-width: 600px) and (max-width: 900px) {
   .brand .logo-text {
-    display: block;
+    display: flex;
+    align-items: center;
   }
 }
 

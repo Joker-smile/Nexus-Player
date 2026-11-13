@@ -35,6 +35,16 @@
         <div class="error-box glass-panel">
           <div class="error-icon">⚠️</div>
           <p class="error-msg">{{ errorMessage }}</p>
+          <button
+            v-if="isLive && codecBlocked"
+            class="retry-btn codec-switch-btn"
+            @click="$emit('requestChannelSwitch')"
+          >
+            🔀 切换到 H.264 频道
+          </button>
+          <button v-if="isLive && codecBlocked" class="dismiss-btn" @click="dismissCodecWarning">
+            保留声音，继续收听
+          </button>
           <button v-if="isLive" class="retry-btn live-refresh-btn" @click="handleManualRetry">
             🔄 立即强制刷新直链
           </button>
@@ -90,9 +100,10 @@ const props = defineProps<{
   initialTime?: number;
   isLive?: boolean;
   liveChannelId?: number;
+  liveCodec?: string;
 }>();
 
-const emit = defineEmits(['close', 'ended', 'autoSwitchLine', 'switchLine', 'timeUpdate', 'refreshLiveStream']);
+const emit = defineEmits(['close', 'ended', 'autoSwitchLine', 'switchLine', 'timeUpdate', 'refreshLiveStream', 'requestChannelSwitch']);
 
 const artRef = ref<HTMLDivElement | null>(null);
 const currentQualityText = ref('加载中...');
@@ -107,6 +118,53 @@ const liveRetryCount = ref(0);
 
 const isElectronEnv = typeof window !== 'undefined' && Boolean(window.electronAPI);
 const isDevEnv = Boolean(import.meta.env.DEV);
+
+// ===== 编解码能力检测（Android WebView 最常见的“只有声音没有画面”原因）=====
+const codecBlocked = ref(false);
+const detectedVideoCodec = ref('');
+let codecWarningDismissed = false;
+
+/** 判断编码标签是否为 HEVC/H.265（频道列表与 HLS manifest 中的写法都兼容） */
+const isHevcCodec = (codec?: string): boolean =>
+  Boolean(codec && /h\.?265|hevc|hvc1|hev1/i.test(codec));
+
+/** 当前设备/WebView 是否具备 HEVC 视频解码能力 */
+const canDecodeHevc = (): boolean => {
+  try {
+    const MS: any =
+      typeof MediaSource !== 'undefined' ? MediaSource : (globalThis as any).ManagedMediaSource;
+    if (!MS || typeof MS.isTypeSupported !== 'function') return false;
+    return [
+      'video/mp4; codecs="hvc1.1.6.L123.B0"',
+      'video/mp4; codecs="hvc1.1.6.L93.B0"',
+      'video/mp4; codecs="hev1.1.6.L123.B0"'
+    ].some((mime) => MS.isTypeSupported(mime));
+  } catch {
+    return false;
+  }
+};
+
+const codecLabel = (codec?: string): string => {
+  const raw = (codec || '').trim();
+  if (!raw) return '未知/不支持的编码';
+  if (/^h\.?265$/i.test(raw) || /^(hevc|hvc1|hev1)/i.test(raw)) return `HEVC/H.265（${raw}）`;
+  return raw;
+};
+
+/** 标记当前频道视频编码不可解码，展示可操作的提示而不是无声黑屏 */
+const flagCodecUnsupported = (codec?: string) => {
+  if (codec) detectedVideoCodec.value = codec;
+  codecBlocked.value = true;
+  if (codecWarningDismissed) return;
+  errorMessage.value =
+    `⚠️ 该频道视频编码为 ${codecLabel(detectedVideoCodec.value)}，当前设备的 WebView 不支持该编码，` +
+    '所以只有声音、没有画面。请切换到标注「H.264」的频道，或点击下方按钮自动切换。';
+};
+
+const dismissCodecWarning = () => {
+  codecWarningDismissed = true;
+  errorMessage.value = '';
+};
 
 /**
  * Electron 桌面端把点播流并入本地 Node 代理（与直播同一条链路）：
@@ -239,7 +297,7 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
 
   const onLoadedMetadata = () => {
     if (timeoutTimer) clearTimeout(timeoutTimer);
-    errorMessage.value = '';
+    if (!codecBlocked.value) errorMessage.value = '';
     realHeight.value = video.videoHeight;
     currentQualityText.value = getHonestQualityLabel(video.videoHeight);
   };
@@ -250,7 +308,7 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
     if (timeoutTimer) clearTimeout(timeoutTimer);
     clearStallTimer();
     stallRecoverCount = 0;
-    errorMessage.value = '';
+    if (!codecBlocked.value) errorMessage.value = '';
     if (video.videoHeight > 0) {
       realHeight.value = video.videoHeight;
       currentQualityText.value = getHonestQualityLabel(video.videoHeight);
@@ -282,8 +340,16 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
   // 检测纯音频无画面情况 (部分 HEVC 频道设备无硬件解码)
   if (props.isLive) {
     setTimeout(() => {
-      if (video && !video.paused && video.readyState >= 3 && video.videoHeight === 0 && !errorMessage.value) {
-        errorMessage.value = '⚠️ 该频道为 HEVC/H.265 编码，当前设备暂未支持该硬件解码 (仅有声音无画面)，建议切换其他 H.264 频道。';
+      if (video && !video.paused && video.readyState >= 3 && video.videoHeight === 0) {
+        const activeLevel = hlsInstance?.levels?.[Math.max(0, hlsInstance.currentLevel || 0)];
+        const codec =
+          detectedVideoCodec.value ||
+          (activeLevel as any)?.videoCodec ||
+          (activeLevel as any)?.attrs?.CODECS ||
+          props.liveCodec ||
+          '';
+        // 真实播放后仍无视频画面，说明设备解码失败（编码标签可能不准），直接标记
+        flagCodecUnsupported(codec);
       }
     }, 6000);
   }
@@ -411,8 +477,22 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
 
     hlsInstance.on(Hls.Events.MANIFEST_PARSED, function (_, data) {
       if (timeoutTimer) clearTimeout(timeoutTimer);
-      errorMessage.value = '';
+      if (!codecBlocked.value) errorMessage.value = '';
       liveRetryCount.value = 0;
+
+      if (props.isLive) {
+        // 读取 manifest 中真实的视频编码：HEVC 且设备不支持时立即提示（而不是等 6 秒黑屏）
+        const levels = (data?.levels || []) as any[];
+        const videoLevels = levels.filter((l: any) => l?.videoCodec);
+        const manifestCodec =
+          videoLevels[0]?.videoCodec || levels[0]?.attrs?.CODECS || props.liveCodec || '';
+        if (manifestCodec) detectedVideoCodec.value = manifestCodec;
+        const hevcOnly =
+          videoLevels.length > 0 && videoLevels.every((l: any) => isHevcCodec(l.videoCodec));
+        if ((hevcOnly || (videoLevels.length === 0 && isHevcCodec(manifestCodec))) && !canDecodeHevc()) {
+          flagCodecUnsupported(manifestCodec);
+        }
+      }
 
       if (data.levels && data.levels.length > 1) {
         // 自动码率：不再锁死最高档，弱网从低档快速起播，带宽充足时自动升档
@@ -426,7 +506,7 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
 
     hlsInstance.on(Hls.Events.FRAG_LOADED, function () {
       if (timeoutTimer) clearTimeout(timeoutTimer);
-      errorMessage.value = '';
+      if (!codecBlocked.value) errorMessage.value = '';
       liveRetryCount.value = 0;
     });
 
@@ -994,6 +1074,23 @@ onBeforeUnmount(() => {
   border-radius: 20px;
   font-size: 13px;
   font-weight: 600;
+  cursor: pointer;
+}
+
+.codec-switch-btn {
+  display: block;
+  margin: 0 auto 8px;
+}
+
+.dismiss-btn {
+  display: block;
+  margin: 0 auto 14px;
+  padding: 4px 10px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-decoration: underline;
   cursor: pointer;
 }
 
