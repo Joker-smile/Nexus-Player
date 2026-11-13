@@ -4,7 +4,7 @@
     <TitleBar v-if="isElectron" />
 
     <!-- 2. 顶部导航与搜索栏 -->
-    <header class="app-header glass-panel">
+    <header class="app-header glass-panel" :class="{ 'is-live-mode': currentNavMode === 'live' }">
       <!-- 点击返回首页 -->
       <div
         class="brand cursor-pointer"
@@ -593,7 +593,7 @@ import SettingsModal from './components/SettingsModal.vue';
 import TvLiveOverlay from './components/TvLiveOverlay.vue';
 import { TvRemoteService } from './services/tvRemoteService';
 import { useTvRemote } from './composables/useTvRemote';
-import { lockLandscape, unlockOrientation } from './services/screenOrientation';
+import { lockLandscape, unlockOrientation, setImmersive } from './services/screenOrientation';
 
 // 播放器内核（ArtPlayer + Hls.js）按需加载，避免拖慢首屏
 const PlayerView = defineAsyncComponent(() => import('./components/PlayerView.vue'));
@@ -1490,12 +1490,14 @@ const selectLiveChannelFromList = (ch: LiveChannel, idx: number) => {
   showMobileLiveSheet.value = false;
 };
 
-// 直播模式的全屏沉浸布局同样在移动端强制横屏
+// 直播模式的全屏沉浸布局同样在移动端强制横屏，并隐藏 Android 系统栏
 watch(isLiveFullscreen, (full) => {
   if (full) {
     showMobileLiveSheet.value = false;
+    setImmersive(true);
     lockLandscape();
   } else if (typeof document === 'undefined' || !document.fullscreenElement) {
+    setImmersive(false);
     unlockOrientation();
   }
 });
@@ -1547,6 +1549,7 @@ const handleVisibilityChange = () => {
 
 onBeforeUnmount(() => {
   flushHistory();
+  setImmersive(false);
   if (unregisterTvRemote) {
     unregisterTvRemote();
   }

@@ -78,7 +78,7 @@ import Artplayer from 'artplayer';
 import Hls from 'hls.js';
 import DlnaModal from './DlnaModal.vue';
 import { LiveTvService } from '../services/liveTvService';
-import { lockLandscape, unlockOrientation } from '../services/screenOrientation';
+import { lockLandscape, unlockOrientation, setImmersive } from '../services/screenOrientation';
 
 const props = defineProps<{
   videoUrl: string;
@@ -487,6 +487,10 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
   }
 };
 
+// 应用内直播 CSS 全屏（区别于 ArtPlayer 原生全屏）
+const isAppFullscreen = () =>
+  typeof document !== 'undefined' && Boolean(document.querySelector('.iptv-root-layout.is-tv-fullscreen'));
+
 const initPlayer = (url: string) => {
   if (!artRef.value || !url) return;
 
@@ -585,21 +589,19 @@ const initPlayer = (url: string) => {
 
     instance = new Artplayer(option);
 
-    // 移动端 / Android：进入全屏时强制横屏，退出全屏恢复系统方向
-    instance.on('fullscreen', (isFullscreen: boolean) => {
-      if (isFullscreen) {
+    // 移动端 / Android：进入全屏时强制横屏并隐藏系统栏，退出时恢复
+    const syncFullscreenMode = (isFullscreen: boolean) => {
+      const stillFull = isFullscreen || isAppFullscreen();
+      setImmersive(stillFull);
+      if (stillFull) {
         lockLandscape();
       } else {
         unlockOrientation();
       }
-    });
-    instance.on('fullscreenWeb', (isFullscreen: boolean) => {
-      if (isFullscreen) {
-        lockLandscape();
-      } else {
-        unlockOrientation();
-      }
-    });
+    };
+
+    instance.on('fullscreen', syncFullscreenMode);
+    instance.on('fullscreenWeb', syncFullscreenMode);
 
     let hasSeekedInitial = false;
     instance.on('ready', () => {
@@ -738,7 +740,11 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeyDown);
   destroyPlayer();
-  unlockOrientation();
+  // 切台时 PlayerView 会重建：若仍处于应用内全屏，不要提前恢复系统栏/方向
+  if (!isAppFullscreen() && !(typeof document !== 'undefined' && document.fullscreenElement)) {
+    setImmersive(false);
+    unlockOrientation();
+  }
 });
 </script>
 

@@ -847,9 +847,22 @@
       "search search"
       "actions actions";
     align-items: center;
+    align-content: center;
     gap: 8px 10px;
     position: relative;
     top: 0;
+  }
+
+  /* 直播模式没有搜索框：去掉空的搜索行，顶部栏更紧凑、上下对齐 */
+  .app-header.is-live-mode {
+    grid-template-areas:
+      "brand nav"
+      "actions actions";
+  }
+
+  .app-header .brand {
+    min-height: 40px;
+    align-self: center;
   }
 
   .brand {
@@ -861,11 +874,13 @@
   .nav-mode-tabs {
     grid-area: nav;
     justify-self: end;
+    align-self: center;
   }
 
   .search-box {
     grid-area: search;
     width: 100%;
+    max-width: none;
     height: 38px;
   }
 
@@ -1673,23 +1688,41 @@
   }
 }
 
-/* 移动端 / 竖屏适配 */
-@media (max-width: 768px) {
+/* 平板竖屏（600–900px）：logo 文字与导航左右呼应，顶部第一行不再空荡 */
+@media (min-width: 600px) and (max-width: 900px) {
+  .brand .logo-text {
+    display: block;
+  }
+}
+
+/* 平板 / 手机竖屏直播布局：单列铺满，播放器保持 16:9 自适应 */
+@media (max-width: 900px) {
   .iptv-root-layout {
     flex-direction: column;
+    align-items: stretch;
     min-height: auto;
   }
 
   .iptv-main-stage {
     order: 1;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .iptv-player-container {
+    width: 100%;
+  }
+
+  .iptv-player-frame {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    min-height: 0;
+    max-height: 60vh;
   }
 
   .iptv-sidebar {
     order: 2;
-    width: 100%;
-    max-width: none;
-    height: 480px;
-    position: static;
   }
 }
 
@@ -1770,17 +1803,17 @@
   }
 }
 
-/* ==================== 手机端直播选台：底部抽屉 ====================
+/* ==================== 手机 / 平板竖屏直播选台：底部抽屉 ====================
    小屏下不再把 187 个频道铺在播放器下方（每次换台都要往下拉），
    改为播放器下方“📺 选台”按钮呼出底部抽屉；分类横向滑动，频道列表内部滚动。
-   仅 <=768px 生效，桌面与 TV 端布局/遥控焦点逻辑完全不受影响。 */
+   仅 <=900px 生效（与手机端头部同一断点），桌面与 TV 端布局/遥控焦点逻辑完全不受影响。 */
 .mobile-channel-btn,
 .iptv-sheet-close,
 .mobile-sheet-mask {
   display: none;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 900px) {
   /* 选台入口按钮：放在播放器工具条最前面，选台不再需要下滑 */
   .mobile-channel-btn {
     display: inline-flex;

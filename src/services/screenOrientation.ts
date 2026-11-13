@@ -9,6 +9,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 interface ScreenOrientationNativePlugin {
   lockLandscape(): Promise<void>;
   unlock(): Promise<void>;
+  setImmersive(options: { enabled: boolean }): Promise<void>;
 }
 
 const NativeScreenOrientation = registerPlugin<ScreenOrientationNativePlugin>('ScreenOrientation');
@@ -58,5 +59,18 @@ export async function unlockOrientation(): Promise<void> {
     }
   } catch (err) {
     console.warn('[ScreenOrientation] 浏览器方向恢复不可用:', err);
+  }
+}
+
+/**
+ * 全屏时隐藏 / 恢复 Android 系统状态栏与导航栏。
+ * Web 端无原生系统栏概念，直接忽略。
+ */
+export async function setImmersive(enabled: boolean): Promise<void> {
+  if (!isNative()) return;
+  try {
+    await NativeScreenOrientation.setImmersive({ enabled });
+  } catch (err) {
+    console.warn('[ScreenOrientation] 原生沉浸全屏切换失败:', err);
   }
 }
