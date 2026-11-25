@@ -617,6 +617,7 @@ import { UserLibraryService, type WatchHistoryItem } from './services/userLibrar
 import type { LiveChannel, LiveCategory } from './types/live';
 import { LiveTvService } from './services/liveTvService';
 import { onImageError } from './utils/image';
+import { findPreferredLineIndex, isDirectVideoUrl } from './utils/video';
 import TitleBar from './components/TitleBar.vue';
 import UserLibraryModal from './components/UserLibraryModal.vue';
 import SettingsModal from './components/SettingsModal.vue';
@@ -1050,25 +1051,37 @@ const goHome = () => {
 // 自动线路故障转移（当某条线路超时时自动切到下一线路）
 const handleAutoSwitchLine = () => {
   if (!activeVideo.value || activeVideo.value.lines.length === 0) return;
+  const lines = activeVideo.value.lines;
   triedLineIndices.value.add(currentLineIndex.value);
 
+  // 只把「直链线路」作为候选，跳过 /share/ 网页播放页，避免在失效线路上空转
+  const isPlayableLine = (idx: number) =>
+    isDirectVideoUrl(lines[idx]?.episodes?.[0]?.url || '');
+
   let nextLineIndex = -1;
-  for (let i = 0; i < activeVideo.value.lines.length; i++) {
-    const candidate = (currentLineIndex.value + 1 + i) % activeVideo.value.lines.length;
-    if (!triedLineIndices.value.has(candidate)) {
-      nextLineIndex = candidate;
-      break;
-    }
+  for (let step = 1; step <= lines.length; step++) {
+    const candidate = (currentLineIndex.value + step) % lines.length;
+    if (triedLineIndices.value.has(candidate)) continue;
+    if (!isPlayableLine(candidate)) continue;
+    nextLineIndex = candidate;
+    break;
   }
 
-  if (nextLineIndex !== -1) {
-    console.log(`[Auto Failover]: 线路 ${currentLineIndex.value + 1} 响应超时，自动切至线路 ${nextLineIndex + 1}`);
-    switchLine(nextLineIndex);
-  } else {
-    console.warn(`[Auto Failover]: 备用线路已遍历，重新轮询第 1 条线路...`);
+  if (nextLineIndex === -1) {
+    // 未尝试的直链线路已遍历：清空记录，从第一条直链线路重新开始
+    const firstPlayable = lines.findIndex((_, idx) => isPlayableLine(idx));
     triedLineIndices.value.clear();
-    switchLine(0);
+    nextLineIndex = firstPlayable >= 0 ? firstPlayable : 0;
+    console.warn('[Auto Failover]: 直链线路已遍历，重新从第 ' + (nextLineIndex + 1) + ' 条线路重试');
   }
+
+  if (nextLineIndex === currentLineIndex.value) {
+    console.warn('[Auto Failover]: 已无其他可用线路，保持当前线路');
+    return;
+  }
+
+  console.log(`[Auto Failover]: 线路 ${currentLineIndex.value + 1} 响应超时，自动切至线路 ${nextLineIndex + 1}`);
+  switchLine(nextLineIndex);
 };
 
 // 播放状态持久化存储 (防止刷新 F5 重置回首页)
@@ -1375,25 +1388,28 @@ const selectVideo = async (video: VideoDetail) => {
     }
   });
   
-  // 初始化默认线路 index (通常外部只带有默认线路)
-  let defaultIdx = 0;
-  if (video.lines && video.lines.length > 1) {
-    defaultIdx = 1;
-  }
-  currentLineIndex.value = defaultIdx;
+  // 初始化默认线路：优先选择带 m3u8 直链的线路。
+  // 采集站现在常把「网页播放页」排在第一条，固定选 index 1 会随线路顺序变化而失效。
+  const preferredIdx = findPreferredLineIndex(video.lines);
+  currentLineIndex.value = preferredIdx;
   activeGroupIndex.value = 0;
   triedLineIndices.value.clear();
 
   // 检查是否有历史播放记录，优先续播上一次看过的集数与秒数
   const lastProgress = UserLibraryService.getProgress(video.id);
+  // 旧历史可能记录了已失效的网页播放页，这种记录不能直接续播
+  const hasSavedPlayableUrl = Boolean(lastProgress && isDirectVideoUrl(lastProgress.epUrl || ''));
 
-  if (lastProgress && video.lines && video.lines.length > 0) {
-    currentLineIndex.value = lastProgress.lineIdx || 0;
+  if (lastProgress && hasSavedPlayableUrl && video.lines && video.lines.length > 0) {
+    currentLineIndex.value = Math.min(
+      Math.max(0, lastProgress.lineIdx || 0),
+      Math.max(0, video.lines.length - 1)
+    );
     currentEpisodeName.value = lastProgress.epName;
     currentEpisodeUrl.value = lastProgress.epUrl;
     currentInitialTime.value = lastProgress.currentTime;
-  } else if (video.lines && video.lines.length > 0 && video.lines[defaultIdx].episodes.length > 0) {
-    const firstEp = video.lines[defaultIdx].episodes[0];
+  } else if (video.lines && video.lines.length > 0 && video.lines[preferredIdx]?.episodes.length > 0) {
+    const firstEp = video.lines[preferredIdx].episodes[0];
     currentEpisodeName.value = firstEp.name;
     currentEpisodeUrl.value = firstEp.url;
     currentInitialTime.value = 0;
@@ -1413,15 +1429,18 @@ const selectVideo = async (video: VideoDetail) => {
     // 只有当用户没有切出当前视频时才进行无缝替换
     if (activeVideo.value && activeVideo.value.id === video.id) {
       activeVideo.value = fullVideo;
-      
-      // 如果这不是从历史记录进来的，并且刚刚只显示了 1 条默认线路，现在拿到了多条高质量专线，自动无缝切到专线 (如 index 1)
-      if (!lastProgress && fullVideo.lines.length > 1 && currentLineIndex.value === 0) {
-        currentLineIndex.value = 1;
-        if (fullVideo.lines[1].episodes.length > 0) {
-          currentEpisodeName.value = fullVideo.lines[1].episodes[0].name;
-          currentEpisodeUrl.value = fullVideo.lines[1].episodes[0].url;
+
+      // 当前播放地址不是直链（或是已失效的网页播放页）时，自动切到补全后的直链线路
+      if (!isDirectVideoUrl(currentEpisodeUrl.value)) {
+        const nextPreferredIdx = findPreferredLineIndex(fullVideo.lines);
+        const nextLine = fullVideo.lines[nextPreferredIdx];
+        if (nextLine && nextLine.episodes.length > 0) {
+          currentLineIndex.value = nextPreferredIdx;
+          currentEpisodeName.value = nextLine.episodes[0].name;
+          currentEpisodeUrl.value = nextLine.episodes[0].url;
+          currentInitialTime.value = 0;
         }
-      } else if (lastProgress) {
+      } else if (lastProgress && hasSavedPlayableUrl) {
         // 如果是从历史记录进来的，防止原先的线路超界
         if (currentLineIndex.value >= fullVideo.lines.length) {
           currentLineIndex.value = 0;
@@ -1435,10 +1454,17 @@ const selectVideo = async (video: VideoDetail) => {
 
 // 切换线路
 const switchLine = (lineIdx: number) => {
+  const previousLineIdx = currentLineIndex.value;
   const currentEpNameStr = currentEpisodeName.value;
   currentLineIndex.value = lineIdx;
   
   const eps = currentEpisodes.value;
+  if (eps.length === 0) {
+    // 该线路没有可用剧集（例如采集站下发的网页播放页），保持原线路
+    currentLineIndex.value = previousLineIdx;
+    return;
+  }
+
   if (eps.length > 0) {
     // 1. 先尝试完全同名匹配
     let sameEp = eps.find(e => e.name === currentEpNameStr);

@@ -1,7 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { VideoDetail } from '../types/video';
 import { SettingsService, type VideoSource } from './settingsService';
-import { dedupeVideos, mergeVideoLists, parsePlayLines } from '../utils/video';
+import { countDistinctSourceGroups, dedupeVideos, mergeVideoLists, parsePlayLines } from '../utils/video';
 import { normalizeTitle } from '../utils/text';
 
 const LATEST_CACHE_KEY = 'NEXUS_LATEST_CACHE_V2';
@@ -147,8 +147,10 @@ export class VideoService {
       return cached.data;
     }
 
-    // 已经有多条线路时无需再次全网搜索
-    if (video.lines && video.lines.length >= 2) {
+    // 已经覆盖 2 个以上独立采集源时无需再次全网搜索。
+    // 注意：同一采集站现在会返回「网页播放页 + m3u8 直链」两条线路，
+    // 不能只按 lines.length 判断，否则会误以为已有多源备份而跳过补全。
+    if (countDistinctSourceGroups(video.lines) >= 2) {
       this.setMultiLineCache(video);
       return video;
     }

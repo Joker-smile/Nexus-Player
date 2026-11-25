@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { dedupeVideos, mergeVideoLists, parsePlayLines } from '../video';
+import {
+  countDistinctSourceGroups,
+  dedupeVideos,
+  findPreferredLineIndex,
+  isDirectVideoUrl,
+  isWebPlayerUrl,
+  mergeVideoLists,
+  normalizePlayUrl,
+  parsePlayLines,
+} from '../video';
 import type { VideoDetail } from '../../types/video';
 
 function makeVideo(overrides: Partial<VideoDetail> & { title: string }): VideoDetail {
@@ -46,6 +55,50 @@ describe('parsePlayLines', () => {
 
   it('空播放地址返回空数组', () => {
     expect(parsePlayLines('', 'lzm3u8')).toEqual([]);
+  });
+
+  it('还原被 JSON 转义的斜杠', () => {
+    const lines = parsePlayLines(
+      '第01集$https:\\/\\/cdn.a\\/1.m3u8',
+      'lzm3u8'
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0].episodes[0].url).toBe('https://cdn.a/1.m3u8');
+  });
+});
+
+describe('play url helpers', () => {
+  it('识别直链与网页播放页', () => {
+    expect(isDirectVideoUrl('https://cdn.a/1.m3u8')).toBe(true);
+    expect(isDirectVideoUrl('https://cdn.a/movie.mp4?token=1')).toBe(true);
+    expect(isDirectVideoUrl('https://cdn.a/share/abc')).toBe(false);
+    expect(isWebPlayerUrl('https://cdn.a/share/abc')).toBe(true);
+    expect(isWebPlayerUrl('https://cdn.a/play/abc')).toBe(true);
+  });
+
+  it('优先选择直链线路而不是网页播放页', () => {
+    const lines = [
+      { sourceName: '💎 量子专线 01', episodes: [{ name: '第01集', url: 'https://cdn.a/share/abc' }] },
+      { sourceName: '💎 量子专线 02', episodes: [{ name: '第01集', url: 'https://cdn.a/1.m3u8' }] },
+    ];
+    expect(findPreferredLineIndex(lines)).toBe(1);
+    expect(findPreferredLineIndex([])).toBe(0);
+  });
+
+  it('按源分组统计线路（同源网页页 + 直链只算一个源）', () => {
+    expect(countDistinctSourceGroups([
+      { sourceName: '💎 量子专线 01', episodes: [] },
+      { sourceName: '💎 量子专线 02', episodes: [] },
+    ])).toBe(1);
+    expect(countDistinctSourceGroups([
+      { sourceName: '💎 量子专线 02', episodes: [] },
+      { sourceName: '✨ 光速专线 02', episodes: [] },
+      { sourceName: '⚡ 非凡专线 02', episodes: [] },
+    ])).toBe(3);
+  });
+
+  it('normalizePlayUrl 只还原转义斜杠', () => {
+    expect(normalizePlayUrl('  https:\\/\\/a\\/b.m3u8  ')).toBe('https://a/b.m3u8');
   });
 });
 

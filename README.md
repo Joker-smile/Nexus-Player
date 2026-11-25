@@ -2,7 +2,7 @@
 
 > **基于 Electron 45 + Vue 3 + Vite + ArtPlayer 5 + HLS.js + Capacitor 构建的高性能全平台桌面与移动端播放器。**
 
-[![Version](https://img.shields.io/badge/version-1.0.10-6366f1.svg)](README.md)
+[![Version](https://img.shields.io/badge/version-1.0.11-6366f1.svg)](README.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android-blue.svg)](README.md)
 [![Electron](https://img.shields.io/badge/Electron-45.2.2-9061f9.svg)](README.md)
 [![Vue](https://img.shields.io/badge/Vue-3.4-42b883.svg)](README.md)
@@ -23,9 +23,9 @@
 
 | Releases 产物名称 | 运行平台 | 特性说明与使用指南 |
 | :--- | :--- | :--- |
-| **`NexusPlayer-1.0.10-win-portable.exe`** | **Windows 64位** | **推荐！单文件绿色独立版**。单一 `.exe` 文件，随身 U 盘双击即开即用，纯绿色不写注册表。 |
-| **`NexusPlayer-1.0.10-arm64.dmg`** / **`mac.zip`** | **macOS (Mac)** | 苹果 Mac 原生桌面端。因为是开源免签应用，**首次打开如果提示“文件已损坏”或“无法验证开发者”，请在应用图标上按住 `Control` 键并右键选择“打开”即可，或通过终端执行 `sudo xattr -rd com.apple.quarantine /Applications/NexusPlayer.app` 解除限制**。 |
-| **`NexusPlayer-1.0.10.apk`** | **Android (安卓)** | **推荐！手机平板专用版本**。支持全局 16:9 横屏/竖屏完美自适应布局，隐藏重复元素，手感顺滑。Release 版本已启用 R8 代码压缩与资源裁剪，体积更小。 |
+| **`NexusPlayer-1.0.11-win-portable.exe`** | **Windows 64位** | **推荐！单文件绿色独立版**。单一 `.exe` 文件，随身 U 盘双击即开即用，纯绿色不写注册表。 |
+| **`NexusPlayer-1.0.11-arm64.dmg`** / **`mac.zip`** | **macOS (Mac)** | 苹果 Mac 原生桌面端。因为是开源免签应用，**首次打开如果提示“文件已损坏”或“无法验证开发者”，请在应用图标上按住 `Control` 键并右键选择“打开”即可，或通过终端执行 `sudo xattr -rd com.apple.quarantine /Applications/NexusPlayer.app` 解除限制**。 |
+| **`NexusPlayer-1.0.11.apk`** | **Android (安卓)** | **推荐！手机平板专用版本**。支持全局 16:9 横屏/竖屏完美自适应布局，隐藏重复元素，手感顺滑。Release 版本已启用 R8 代码压缩与资源裁剪，体积更小。 |
 
 ---
 
@@ -33,7 +33,7 @@
 
 ### 1. ⚙️ 自定义视频源与解析接口配置 (灵活扩充)
 - **自由增删节点**：支持在【⚙️ 设置】弹窗中随意添加、编辑、删除或启用/禁用第三方 CMS 采集接口及解析接口 (`parserUrl`)。
-- **开箱即用内置源**：默认提供**量子专线 (💎)**、**光速专线 (✨)**、**非凡专线 (⚡)**，一键自由重置为默认初始化设置。
+- **开箱即用内置源**：默认提供**量子专线 (💎)**、**光速专线 (✨)**、**非凡专线 (⚡)**、**360 专线 (🎬)**、**虎牙专线 (🔥)** 五个采集源，一键自由重置为默认初始化设置。
 - **数据持久化**：用户配置通过 `SettingsService` 自动保存至 LocalStorage，跨平台随心配置。
 
 ### 2. 🌐 全链路 Web 跨域与 WAF 突破 (Universal Proxy & CORS Bypass)
@@ -121,6 +121,15 @@
 - **频道速选网格**：直播播放器下方新增当前分类频道快捷入口（手机 2 列 × 6 个、平板 3-4 列），正在播放频道固定第一并带标记，点一下直接换台，「全部频道 ›」打开原有选台抽屉。
 - **自动填满剩余高度**：速选卡片自动填满窗口剩余高度（行高 44-90px 自适应，最高 560px），竖屏和平板自由窗口底部不再留大片空白；桌面与 TV 端不显示。
 
+### 13. 🛠️ 1.0.11 点播全线无法播放修复 + 采集源扩充
+
+- **默认线路改为直链优先**：采集站现在普遍同时下发 `share/xxx` 网页播放页与 `.m3u8` 直链两条线路，旧逻辑固定选第 2 条，线路顺序一变就落到 HTML 页导致“无法播放”。现在自动选择第一条带真实视频直链的线路，并跳过 `.m3u8` 以外的地址。
+- **跨源补全不再被误判**：`ensureMultiLineVideo` 原先只要线路数 ≥ 2 就认为已有多源备份，实际“网页页 + 直链”属于同一采集站。现改为按独立采集源数量判断，并始终跨源补全，单源失效时可自动切到其他源。
+- **修复 HTTPS 端口被强制降级**：不再把 `https://host:999` / `:18443` 一律改写为 HTTP。光速、虎牙等源在这些端口只提供 HTTPS，降级后返回 400 会让线路永久卡死；现在先走 HTTPS，仅在网络错误时回退一次 HTTP。
+- **故障转移只走可播线路**：自动切线与手动换线都会跳过 `share` 网页页与空线路，避免在失效线路上循环空转。
+- **历史记录兼容**：若历史记录里保存的是已失效的 `share` 网页地址，不再直接续播，而是自动改用当前可播放的直链线路。
+- **新增两个内置源**：360 资源（单条 m3u8 直链，已实测分片 200 / CORS 正常）与虎牙资源（1080P，HTTPS 直链），老用户升级后自动追加，不覆盖已有自定义配置。
+
 ---
 
 ## 📦 编译与开发命令指南
@@ -154,7 +163,7 @@ pnpm run build:check
 ### 🪟 2. 桌面端打包 (Windows / macOS)
 ```bash
 # 自动清理进程并打包 Windows 独立免安装版 (.exe)
-# 产物位置: release/NexusPlayer-1.0.10-win-portable.exe
+# 产物位置: release/NexusPlayer-1.0.11-win-portable.exe
 pnpm run build:win
 
 # 打包 macOS 客户端 (.dmg / .zip) - 需要在 Mac 系统环境运行
@@ -183,8 +192,8 @@ cd android
 ./gradlew assembleRelease
 ```
 > 编译完成后，Android 安装包将生成于此路径：
-> `android/app/build/outputs/apk/debug/NexusPlayer-1.0.10.apk`
-> `android/app/build/outputs/apk/release/NexusPlayer-1.0.10.apk`
+> `android/app/build/outputs/apk/debug/NexusPlayer-1.0.11.apk`
+> `android/app/build/outputs/apk/release/NexusPlayer-1.0.11.apk`
 
 > **🔑 固定签名说明**：Release APK 使用仓库内置的固定证书 `android/keystore/nexus-release.jks`（alias: `nexus`），
 > 保证本地与 GitHub Actions 构建的包签名一致，各版本之间可直接覆盖升级。
@@ -204,7 +213,7 @@ pc_player/
 │       └── build.yml      # GitHub Actions 跨平台 (Win/Mac) 云端自动打包工作流
 ├── android/               # Capacitor 安卓原生工程目录
 │   └── app/build/outputs/apk/debug/
-│       └── NexusPlayer-1.0.10.apk  # 编译打包生成的安卓 APK 安装包
+│       └── NexusPlayer-1.0.11.apk  # 编译打包生成的安卓 APK 安装包
 ├── build/                 # 应用品牌图标资源 (icon.ico / icon.png)
 ├── capacitor.config.json  # Capacitor 安卓 APK 移动端打包配置文件
 ├── electron/              # Electron 主进程与 IPC 层 (main.js / preload.js)
@@ -228,7 +237,7 @@ pc_player/
 │   │   └── __tests__/     # Vitest 单元测试
 │   └── App.vue            # 主界面 (TitleBar、导航栏、追番侧边栏按钮、手机端全屏 16:9 自适应)
 ├── CHANGELOG.md           # 版本更新日志
-├── release/               # 桌面打包产物目录 (NexusPlayer-1.0.10-win-portable.exe)
+├── release/               # 桌面打包产物目录 (NexusPlayer-1.0.11-win-portable.exe)
 ├── vitest.config.ts       # 单元测试配置
 ├── package.json           # 依赖配置与构建脚本
 └── README.md              # 本说明文档

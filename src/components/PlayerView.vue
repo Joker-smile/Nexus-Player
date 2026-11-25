@@ -199,6 +199,22 @@ let timeoutTimer: any = null;
 let stallTimer: any = null;
 let stallRecoverCount = 0;
 
+// HTTPS 非标准端口兼容：极少数老线路只开放 http://host:999，
+// 首次仍优先用 https 直连，失败后才降级重试一次（不再无条件改写端口协议）。
+let currentSourceUrl = '';
+let lastInitUrl = '';
+let httpFallbackTried = false;
+
+const tryHttpFallback = (): boolean => {
+  if (props.isLive || httpFallbackTried) return false;
+  if (!/^https:\/\/[^/]+:(?!443(?:\/|$))\d+/i.test(currentSourceUrl)) return false;
+  httpFallbackTried = true;
+  errorMessage.value = '当前线路 HTTPS 端口不可用，正在尝试 HTTP 兼容模式...';
+  const fallbackUrl = currentSourceUrl.replace(/^https:/i, 'http:');
+  setTimeout(() => initPlayer(fallbackUrl), 600);
+  return true;
+};
+
 const clearStallTimer = () => {
   if (stallTimer) {
     clearTimeout(stallTimer);
@@ -224,12 +240,10 @@ const getHonestQualityLabel = (h: number): string => {
 
 const sanitizeUrl = (rawUrl: string): string => {
   if (!rawUrl) return rawUrl;
-  let clean = rawUrl.trim();
-  // 修复带端口 999 / 8888 等非加密端口误用 https:// 导致的 ERR_CONNECTION_CLOSED 错误
-  if (clean.startsWith('https://') && /:\d+/.test(clean) && !clean.includes(':443')) {
-    clean = clean.replace(/^https:/, 'http:');
-  }
-  return clean;
+  // 仅做去空格与 JSON 转义斜杠还原。
+  // 不要在这里把 https://host:999 改成 http：现在多数采集站（光速/虎牙等）
+  // 的 999 / 18443 端口只提供 HTTPS，降级成 HTTP 会直接 400，导致整条线路无法播放。
+  return (rawUrl || '').replace(/\\\//g, '/').trim();
 };
 
 /**
@@ -400,9 +414,6 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
       abrBandWidthUpFactor: 0.8,
       xhrSetup: function (xhr: XMLHttpRequest, reqUrl: string) {
         let targetUrl = reqUrl;
-        if (targetUrl.startsWith('https://') && /:\d+/.test(targetUrl) && !targetUrl.includes(':443')) {
-          targetUrl = targetUrl.replace(/^https:/, 'http:');
-        }
 
         // Web 开发调试代理支持
         if (!isElectronEnv && !Capacitor.isNativePlatform() && isDevEnv && !targetUrl.includes('/api/proxy') && !targetUrl.includes('localhost:') && !targetUrl.includes('127.0.0.1')) {
@@ -534,6 +545,8 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
               if (timeoutTimer) clearTimeout(timeoutTimer);
             }
           } else {
+            // 端口协议不匹配时（https:999 实际只开 http）先尝试一次 HTTP 降级
+            if (tryHttpFallback()) return;
             console.warn('HLS 网络连接异常，尝试重连:', data.details);
             hlsInstance?.startLoad();
           }
@@ -575,6 +588,11 @@ const initPlayer = (url: string) => {
   if (!artRef.value || !url) return;
 
   const targetUrl = sanitizeUrl(url);
+  currentSourceUrl = targetUrl;
+  if (targetUrl !== lastInitUrl) {
+    lastInitUrl = targetUrl;
+    httpFallbackTried = false;
+  }
 
   // 强力销毁旧实例，重新建立干净独立的媒体管线，杜绝 MediaSource 复用造成的死锁与无限转圈
   destroyPlayer();

@@ -1,6 +1,59 @@
 import type { VideoDetail, VideoSourceLine } from '../types/video';
 import { normalizeTitle } from './text';
 
+/**
+ * 还原 MacCMS 接口常见的 JSON 转义斜杠（https:\/\/host\/a.m3u8）。
+ * 部分采集站会把整段 play_url 二次转义，直接播放会得到非法 URL。
+ */
+export function normalizePlayUrl(url: string): string {
+  return (url || '').replace(/\\\//g, '/').trim();
+}
+
+/** 是否为可直接交给 HLS / 原生播放器的媒体直链（m3u8 / mp4 / flv / ts） */
+export function isDirectVideoUrl(url: string): boolean {
+  if (!url) return false;
+  return /\.(m3u8|mp4|flv|ts)(?:[?#]|$)/i.test(normalizePlayUrl(url));
+}
+
+/**
+ * 是否为“网页播放页”（如 /share/xxx、/play/xxx）。
+ * 这类地址返回 HTML，播放器不能直接当 m3u8 使用，只能作为最后兜底。
+ */
+export function isWebPlayerUrl(url: string): boolean {
+  if (!url) return false;
+  return /\/(?:share|play)\//i.test(url) || !isDirectVideoUrl(url);
+}
+
+/**
+ * 选择默认线路：优先第一条带直链的线路。
+ * 量子/光速/非凡等采集站现在会同时下发「网页播放页」和「m3u8 直链」两条线路，
+ * 老逻辑固定选第 2 条，遇到线路顺序变化就会选到 HTML 页导致“无法播放”。
+ */
+export function findPreferredLineIndex(lines: VideoSourceLine[] | undefined): number {
+  if (!lines || lines.length === 0) return 0;
+  const directIdx = lines.findIndex(line =>
+    (line.episodes || []).some(ep => isDirectVideoUrl(ep.url))
+  );
+  return directIdx >= 0 ? directIdx : 0;
+}
+
+/**
+ * 统计线路所属的“源分组”数量（如 量子专线 / 光速专线 / 非凡专线）。
+ * 同一采集站会下发多条线路（网页页 + 直链），不能据此认为已经拿到多源备份。
+ */
+export function countDistinctSourceGroups(lines: VideoSourceLine[] | undefined): number {
+  if (!lines || lines.length === 0) return 0;
+  const groups = new Set<string>();
+  lines.forEach(line => {
+    const base = (line.sourceName || '')
+      .replace(/^[^\p{L}\p{N}]+/u, '') // 去掉 💎 / ✨ 等图标前缀（保留 360 这类数字开头的源名）
+      .replace(/\s*\d{1,2}\s*$/, '')   // 去掉结尾的线路序号
+      .trim();
+    groups.add(base || line.sourceName || '');
+  });
+  return groups.size;
+}
+
 const SOURCE_NAME_MAP: Record<string, string> = {
   'lzm3u8': '量子专线',
   'liangzi': '量子专线',
@@ -8,6 +61,9 @@ const SOURCE_NAME_MAP: Record<string, string> = {
   'gsyun': '光速专线',
   'ffm3u8': '非凡专线',
   'feifan': '非凡专线',
+  '360zy': '360专线',
+  'hyyun': '虎牙专线',
+  'hym3u8': '虎牙专线',
   'bfm3u8': '暴风专线',
   'hnm3u8': '红牛专线',
   'kuaikua': '快快专线',
@@ -55,6 +111,8 @@ export function parsePlayLines(playUrl: string, fromStr: string, parserUrl?: str
     if (baseName.includes('非凡')) icon = '⚡';
     if (baseName.includes('暴风')) icon = '🌀';
     if (baseName.includes('红牛')) icon = '🐂';
+    if (baseName.includes('360')) icon = '🎬';
+    if (baseName.includes('虎牙')) icon = '🔥';
 
     const finalName = `${icon} ${baseName} ${String(count).padStart(2, '0')}`;
 
@@ -63,7 +121,7 @@ export function parsePlayLines(playUrl: string, fromStr: string, parserUrl?: str
       const parts = epRaw.split('$');
       if (parts.length >= 2) {
         const name = parts[0].trim();
-        const url = parts[1].trim();
+        const url = normalizePlayUrl(parts[1]);
         if (url.startsWith('http')) {
           episodes.push({ name, url });
         }
