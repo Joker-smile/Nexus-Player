@@ -9,7 +9,10 @@
   /* 使用最小高度而非固定高度，避免窄屏/电视端内容换行后被裁切并遮挡下方标题 */
   min-height: 60px;
   height: auto;
-  padding: 8px 20px;
+  padding-top: max(8px, env(safe-area-inset-top, 0px));
+  padding-right: max(20px, env(safe-area-inset-right, 0px));
+  padding-bottom: 8px;
+  padding-left: max(20px, env(safe-area-inset-left, 0px));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -221,6 +224,29 @@
   color: #141414;
   border-color: transparent;
   box-shadow: 0 4px 12px rgba(200, 147, 60, 0.22);
+}
+
+.meta-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mobile-vod-back-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 14px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #e0bc7a;
+  background: rgba(200, 147, 60, 0.16);
+  border: 1px solid rgba(200, 147, 60, 0.4);
+  cursor: pointer;
+  white-space: nowrap;
 }
 
 .app-body {
@@ -855,7 +881,10 @@
 @media (max-width: 900px) {
   .app-header {
     height: auto;
-    padding: 7px 12px;
+    padding-top: max(7px, env(safe-area-inset-top, 0px));
+    padding-right: max(12px, env(safe-area-inset-right, 0px));
+    padding-bottom: 7px;
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
@@ -1024,6 +1053,10 @@
     font-size: 11px;
   }
 
+  .mobile-vod-back-btn {
+    display: inline-flex;
+  }
+
   .episodes-selector {
     height: 260px;
   }
@@ -1055,6 +1088,18 @@
 
   .section-title-bar h2 {
     font-size: 16px;
+  }
+}
+
+/* 📱 平板竖屏适配 (600px - 900px)：更大的海报卡片与选集面板 */
+@media (min-width: 600px) and (max-width: 900px) {
+  .video-grid {
+    grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+    gap: 14px;
+  }
+
+  .episodes-selector {
+    height: 320px;
   }
 }
 
@@ -1535,9 +1580,10 @@
 /* TV 遥控器与键盘焦点高亮外发光 */
 .iptv-channel-item.is-tv-focused {
   outline: 3px solid #c8933c !important;
-  box-shadow: 0 0 20px rgba(200, 147, 60, 0.6) !important;
-  background: rgba(200, 147, 60, 0.15) !important;
+  box-shadow: 0 0 18px rgba(200, 147, 60, 0.55);
+  background: rgba(200, 147, 60, 0.16) !important;
   transform: translateX(4px);
+  animation: tvChannelPulse 2s ease-in-out infinite;
 }
 
 .iptv-cat-pill.is-tv-focused {
@@ -1548,10 +1594,21 @@
 
 .video-card.is-tv-focused {
   outline: 4px solid #c8933c !important;
-  box-shadow: 0 0 35px rgba(200, 147, 60, 0.75), 0 16px 40px rgba(0, 0, 0, 0.85) !important;
+  box-shadow: 0 0 35px rgba(200, 147, 60, 0.75), 0 16px 40px rgba(0, 0, 0, 0.85);
   transform: scale(1.06) translateY(-8px) !important;
   border-color: rgba(200, 147, 60, 0.9) !important;
   z-index: 20;
+  animation: tvFocusPulse 2s ease-in-out infinite;
+}
+
+@keyframes tvFocusPulse {
+  0%, 100% { box-shadow: 0 0 32px rgba(200, 147, 60, 0.7), 0 16px 40px rgba(0, 0, 0, 0.85); }
+  50% { box-shadow: 0 0 48px rgba(200, 147, 60, 0.95), 0 20px 48px rgba(0, 0, 0, 0.9); }
+}
+
+@keyframes tvChannelPulse {
+  0%, 100% { box-shadow: 0 0 14px rgba(200, 147, 60, 0.45); }
+  50% { box-shadow: 0 0 24px rgba(200, 147, 60, 0.75); }
 }
 
 /* 顶部栏遥控焦点 */
@@ -1964,7 +2021,7 @@
 /* 全局悬浮提示 Toast */
 .global-toast-banner {
   position: fixed;
-  bottom: 35px;
+  bottom: max(35px, calc(20px + env(safe-area-inset-bottom, 0px)));
   left: 50%;
   transform: translateX(-50%);
   z-index: 99999;
@@ -2034,7 +2091,9 @@
   }
 
   .episodes-selector {
-    height: 200px;
+    flex: 1;
+    height: auto;
+    min-height: 160px;
   }
 }
 
@@ -2096,6 +2155,7 @@
     min-width: 0;
     max-width: none;
     height: min(72vh, 560px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     border-radius: 18px 18px 0 0;
     border-left: none;
     border-right: none;

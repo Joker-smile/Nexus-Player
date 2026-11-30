@@ -305,4 +305,69 @@ const saveSettings = () => {
   background: rgba(200, 147, 60, 0.22);
   border-color: rgba(200, 147, 60, 0.7);
 }
+
+@media (max-width: 600px) {
+  .modal-content {
+    width: 95%;
+    max-height: 90vh;
+    padding: 16px 14px;
+  }
+
+  .modal-header {
+    margin-bottom: 12px;
+  }
+
+  .modal-header h2 {
+    font-size: 1.15rem;
+  }
+
+  .warning-box {
+    padding: 10px 12px;
+    margin-bottom: 14px;
+  }
+
+  .warning-box p {
+    font-size: 0.8rem;
+  }
+
+  .source-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .source-info {
+    align-items: flex-start;
+  }
+
+  .source-info input[type="checkbox"] {
+    margin-top: 8px;
+    flex-shrink: 0;
+  }
+
+  .delete-btn {
+    align-self: flex-end;
+    padding: 6px 14px;
+    font-size: 0.82rem;
+  }
+
+  .modal-actions {
+    flex-wrap: wrap;
+    justify-content: stretch;
+    gap: 8px;
+  }
+
+  .add-btn {
+    flex: 1 1 100%;
+    margin-right: 0;
+    text-align: center;
+  }
+
+  .reset-btn,
+  .save-btn {
+    flex: 1 1 calc(50% - 4px);
+    text-align: center;
+  }
+}
 </style>

@@ -62,6 +62,14 @@
               <span class="tv-drawer-icon">📺</span>
               <span class="tv-drawer-title">电视直播</span>
               <span class="tv-drawer-count">{{ filteredChannels.length }} 个频道</span>
+              <button
+                class="tv-drawer-menu-btn"
+                :class="{ 'is-focused': focusArea === 'menu-btn' }"
+                @click="$emit('closeDrawer'); $emit('openMainMenu')"
+                title="打开主菜单 (切换点播/设置/退出)"
+              >
+                ☰ 主菜单
+              </button>
             </div>
             <!-- 分类切换导航 -->
             <div class="tv-drawer-categories" ref="catListRef">
@@ -211,7 +219,7 @@ const handleWindowMouseMove = () => {
 };
 
 // 焦点管理状态
-const focusArea = ref<'channel' | 'cat'>('channel');
+const focusArea = ref<'channel' | 'cat' | 'menu-btn'>('channel');
 const focusedChannelIndex = ref(0);
 const focusedCatIndex = ref(0);
 const focusedMenuIndex = ref(0);
@@ -302,9 +310,9 @@ watch(() => props.showMainMenu, (val) => {
   }
 });
 
-const scrollToFocusedChannel = () => {
+const scrollToFocusedChannel = (instant = false) => {
   if (focusedChannelEl.value && focusedChannelEl.value.scrollIntoView) {
-    focusedChannelEl.value.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    focusedChannelEl.value.scrollIntoView({ block: 'nearest', behavior: instant ? 'auto' : 'smooth' });
   }
 };
 
@@ -338,11 +346,12 @@ onMounted(() => {
 
     // 2. 如果频道选择抽屉打开中
     if (props.showDrawer) {
+      const isRepeat = Boolean(e.rawEvent?.repeat);
       if (focusArea.value === 'channel') {
         if (e.action === 'UP') {
           if (focusedChannelIndex.value > 0) {
             focusedChannelIndex.value--;
-            nextTick(scrollToFocusedChannel);
+            nextTick(() => scrollToFocusedChannel(isRepeat));
           } else {
             // 到顶向上跳到分类行
             focusArea.value = 'cat';
@@ -351,7 +360,7 @@ onMounted(() => {
         } else if (e.action === 'DOWN') {
           if (focusedChannelIndex.value < filteredChannels.value.length - 1) {
             focusedChannelIndex.value++;
-            nextTick(scrollToFocusedChannel);
+            nextTick(() => scrollToFocusedChannel(isRepeat));
           }
           return true;
         } else if (e.action === 'LEFT') {
@@ -379,9 +388,12 @@ onMounted(() => {
           return true;
         }
       } else if (focusArea.value === 'cat') {
-        if (e.action === 'DOWN') {
+        if (e.action === 'UP') {
+          focusArea.value = 'menu-btn';
+          return true;
+        } else if (e.action === 'DOWN') {
           focusArea.value = 'channel';
-          nextTick(scrollToFocusedChannel);
+          nextTick(() => scrollToFocusedChannel());
           return true;
         } else if (e.action === 'LEFT') {
           const newCatIdx = (focusedCatIndex.value - 1 + props.categories.length) % props.categories.length;
@@ -395,6 +407,18 @@ onMounted(() => {
           return true;
         } else if (e.action === 'OK') {
           focusArea.value = 'channel';
+          return true;
+        } else if (e.action === 'BACK') {
+          emit('closeDrawer');
+          return true;
+        }
+      } else if (focusArea.value === 'menu-btn') {
+        if (e.action === 'DOWN') {
+          focusArea.value = 'cat';
+          return true;
+        } else if (e.action === 'OK') {
+          emit('closeDrawer');
+          emit('openMainMenu');
           return true;
         } else if (e.action === 'BACK') {
           emit('closeDrawer');
@@ -693,6 +717,32 @@ onBeforeUnmount(() => {
   padding: 3px 10px;
   border-radius: 12px;
   font-weight: 600;
+}
+
+.tv-drawer-menu-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #e6e9f0;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.tv-drawer-menu-btn:hover,
+.tv-drawer-menu-btn.is-focused {
+  background: rgba(200, 147, 60, 0.35);
+  border-color: #c8933c;
+  color: #fff;
+}
+
+.tv-drawer-menu-btn.is-focused {
+  outline: 3px solid #c8933c !important;
+  box-shadow: 0 0 16px #c8933c !important;
+  transform: scale(1.06);
 }
 
 .tv-drawer-categories {
@@ -1024,7 +1074,7 @@ onBeforeUnmount(() => {
 
   /* 全屏快捷条：换行收缩，适配窄屏 */
   .tv-quick-bar {
-    top: 10px;
+    top: max(10px, env(safe-area-inset-top, 0px));
     left: 10px;
     right: 10px;
     transform: none;

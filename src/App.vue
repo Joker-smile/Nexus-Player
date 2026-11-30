@@ -150,23 +150,33 @@
                   <span class="playing-ep-badge" v-if="isLivePlayback">🔴 正在直播 · {{ currentEpisodeName }}</span>
                   <span class="playing-ep-badge" v-else-if="currentEpisodeName">▶ 正在播放：{{ currentEpisodeName }}</span>
                 </div>
-                <button 
-                  v-if="!isLivePlayback"
-                  class="fav-toggle-btn" 
-                  :class="{ active: isCurrentFavorite }" 
-                  @click="toggleFavorite"
-                  :title="isCurrentFavorite ? '已追番 (点击取消)' : '点击追番'"
-                >
-                  {{ isCurrentFavorite ? '💖 已追番' : '❤️ 追番' }}
-                </button>
-                <button 
-                  v-else
-                  class="fav-toggle-btn live-refresh-tag"
-                  @click="handleRefreshLiveStream"
-                  title="强制刷新当前频道直链"
-                >
-                  🔄 刷新直链
-                </button>
+                <div class="meta-header-actions">
+                  <button
+                    v-if="!isLivePlayback"
+                    class="fav-toggle-btn" 
+                    :class="{ active: isCurrentFavorite }" 
+                    @click="toggleFavorite"
+                    :title="isCurrentFavorite ? '已追番 (点击取消)' : '点击追番'"
+                  >
+                    {{ isCurrentFavorite ? '💖 已追番' : '❤️ 追番' }}
+                  </button>
+                  <button 
+                    v-else
+                    class="fav-toggle-btn live-refresh-tag"
+                    @click="handleRefreshLiveStream"
+                    title="强制刷新当前频道直链"
+                  >
+                    🔄 刷新直链
+                  </button>
+                  <button
+                    v-if="!isLivePlayback"
+                    class="mobile-vod-back-btn"
+                    @click="closePlayer"
+                    title="返回列表"
+                  >
+                    ← 返回
+                  </button>
+                </div>
               </div>
               <div class="tags">
                 <span class="tag">{{ activeVideo.type }}</span>
@@ -296,7 +306,7 @@
           @openHistory="openHistoryModal"
           @openSettings="showSettingsModal = true"
           @exitFullscreen="isLiveFullscreen = false"
-          @exitApp="handleTvExitApp"
+          @exitApp="forceExitApp"
         />
 
         <!-- 手机端频道选择遮罩（点击空白处关闭底部抽屉） -->
@@ -625,6 +635,8 @@ import TvLiveOverlay from './components/TvLiveOverlay.vue';
 import { TvRemoteService } from './services/tvRemoteService';
 import { useTvRemote } from './composables/useTvRemote';
 import { lockLandscape, unlockOrientation, setImmersive } from './services/screenOrientation';
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
 
 // 播放器内核（ArtPlayer + Hls.js）按需加载，避免拖慢首屏
 const PlayerView = defineAsyncComponent(() => import('./components/PlayerView.vue'));
@@ -1543,7 +1555,7 @@ const {
   playPrevChannel,
   playNextChannel,
   onTvSelectCategory,
-  handleTvExitApp,
+  forceExitApp,
   setupTvRemoteKeys,
 } = useTvRemote({
   currentNavMode,
@@ -1598,10 +1610,42 @@ watch(isLiveFullscreen, (full) => {
   }
 });
 
+let mobileBackListener: { remove: () => Promise<void> } | null = null;
+let isUnmounted = false;
+
 onMounted(() => {
   // 1. 初始化 TV 遥控器状态机与监听
   TvRemoteService.init();
   unregisterTvRemote = setupTvRemoteKeys();
+
+  // 1.1 手机/平板端（非 TV）注册独立的 Capacitor 返回键处理
+  if (Capacitor.isNativePlatform() && !isTvDevice) {
+    CapApp.addListener('backButton', () => {
+      const consumed = TvRemoteService.handleMobileBack({
+        showLibraryModal,
+        showSettingsModal,
+        showMobileLiveSheet,
+        isLiveFullscreen,
+        activeVideo,
+        isLivePlayback,
+        searchKeyword,
+        closePlayer,
+        closeLivePlayer,
+        goHome,
+        showToast,
+        flushHistory,
+      });
+      if (!consumed) {
+        CapApp.exitApp();
+      }
+    }).then((handle) => {
+      if (isUnmounted) {
+        handle.remove();
+      } else {
+        mobileBackListener = handle;
+      }
+    });
+  }
 
   // 2. 启动即握手 hd.rip 并自动拉取最新直播频道与直链
   LiveTvService.initService();
@@ -1646,10 +1690,15 @@ const handleVisibilityChange = () => {
 };
 
 onBeforeUnmount(() => {
+  isUnmounted = true;
   flushHistory();
   setImmersive(false);
   if (unregisterTvRemote) {
     unregisterTvRemote();
+  }
+  if (mobileBackListener) {
+    mobileBackListener.remove();
+    mobileBackListener = null;
   }
   window.removeEventListener('scroll', handleScroll);
   window.removeEventListener('resize', updateQuickChannelCount);

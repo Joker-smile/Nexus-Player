@@ -248,18 +248,26 @@ export function useTvRemote(ctx: TvRemoteContext) {
     });
   });
 
+  const forceExitApp = () => {
+    ctx.flushHistory();
+    if (Capacitor.isNativePlatform()) {
+      CapacitorApp.exitApp();
+    } else if (ctx.isElectron.value) {
+      window.close();
+    }
+  };
+
   const handleTvExitApp = () => {
     ctx.flushHistory();
     const now = Date.now();
     if (now - lastBackTime < 2500) {
-      if (Capacitor.isNativePlatform()) {
-        CapacitorApp.exitApp();
-      } else if (ctx.isElectron.value) {
-        window.close();
-      }
+      forceExitApp();
     } else {
       lastBackTime = now;
-      ctx.showToast('⚠️ 再按一次退出 Nexus Player', 2500);
+      const tip = ctx.currentNavMode.value === 'live'
+        ? '⚠️ 再按一次返回退出（按菜单键或 ▲ 至顶栏切换）'
+        : '⚠️ 再按一次退出 Nexus Player';
+      ctx.showToast(tip, 2500);
     }
   };
 
@@ -625,7 +633,10 @@ export function useTvRemote(ctx: TvRemoteContext) {
             syncLiveChannelFocus();
             return true;
           }
-        } else if (e.action === 'BACK' || e.action === 'MENU') {
+        } else if (e.action === 'BACK') {
+          handleTvExitApp();
+          return true;
+        } else if (e.action === 'MENU') {
           showTvMainMenu.value = true;
           return true;
         }
@@ -660,9 +671,11 @@ export function useTvRemote(ctx: TvRemoteContext) {
 
           // 播放器焦点：左右键交给 PlayerView 快进/快退，上下键用于返回顶部栏与进入选集
           if (area === 'player') {
+            const isNativeFullscreen = typeof document !== 'undefined' && Boolean(document.fullscreenElement);
+
             if (e.action === 'UP') {
-              // 全屏时仍由播放器处理，避免全屏状态下误跳出
-              if (typeof document !== 'undefined' && document.fullscreenElement) return false;
+              // 全屏时仍由播放器处理音量，避免全屏状态下误跳出
+              if (isNativeFullscreen) return false;
               vodFocusArea.value = 'header';
               if (!headerFocusKeys.value.includes(headerFocusKey.value)) {
                 headerFocusKey.value = 'nav-vod';
@@ -670,15 +683,45 @@ export function useTvRemote(ctx: TvRemoteContext) {
               scrollHeaderFocusIntoView();
               return true;
             }
-            if (e.action === 'OK' || (e.action === 'DOWN' && ctx.epGroups.value.length > 0)) {
-              // 全屏时先退出全屏，否则右侧选集面板会被播放器完全遮挡
-              if (typeof document !== 'undefined' && document.fullscreenElement) {
-                document.exitFullscreen().catch(() => {});
+
+            if (e.action === 'OK') {
+              if (isNativeFullscreen) {
+                // 全屏观影时按 OK 切换暂停/播放，不打断沉浸体验
+                const videoEl = document.querySelector<HTMLVideoElement>('.player-left video');
+                if (videoEl) {
+                  if (videoEl.paused) {
+                    videoEl.play().catch(() => {});
+                  } else {
+                    videoEl.pause();
+                  }
+                }
+                return true;
               }
+              // 非全屏时按 OK 进入播放器全屏
+              const fsBtn = document.querySelector<HTMLElement>('.player-left .art-icon-fullscreen');
+              if (fsBtn) {
+                fsBtn.click();
+                return true;
+              }
+            }
+
+            if (e.action === 'DOWN' && !isNativeFullscreen) {
               syncEpisodeFocus();
-              vodFocusArea.value = 'episode';
-              scrollFocusedEpisodeIntoView();
-              return true;
+              if (ctx.activeVideo.value.lines.length > 1) {
+                vodFocusArea.value = 'line';
+                scrollFocusedLineIntoView();
+                return true;
+              }
+              if (ctx.epGroups.value.length > 1) {
+                vodFocusArea.value = 'group';
+                scrollFocusedGroupIntoView();
+                return true;
+              }
+              if (ctx.activeGroupEpisodes.value.length > 0) {
+                vodFocusArea.value = 'episode';
+                scrollFocusedEpisodeIntoView();
+                return true;
+              }
             }
             return false;
           }
@@ -899,6 +942,7 @@ export function useTvRemote(ctx: TvRemoteContext) {
     playNextChannel,
     onTvSelectCategory,
     handleTvExitApp,
+    forceExitApp,
     setupTvRemoteKeys,
   };
 }

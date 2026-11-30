@@ -61,8 +61,8 @@ export class TvRemoteService {
 
     window.addEventListener('keydown', this.handleKeyDown, { capture: true });
 
-    // 拦截 Android 原生物理返回键 (遥控器返回键)
-    if (Capacitor.isNativePlatform()) {
+    // 拦截 Android 原生物理返回键 (仅电视/盒子遥控器走 TV 状态机；手机/平板由 handleMobileBack 统一处理，避免双重触发)
+    if (Capacitor.isNativePlatform() && this.isTvDevice()) {
       try {
         this.backButtonListener = CapApp.addListener('backButton', () => {
           this.dispatch({ action: 'BACK' });
@@ -109,6 +109,101 @@ export class TvRemoteService {
     }
     return false;
   }
+
+  /**
+   * 手机 / 平板端返回键行为链（非 TV 遥控器逻辑）：
+   * 输入框失焦 → 选台抽屉 → 弹窗 → 全屏 → 点播详情/搜索结果 → 首页/直播页双击退出
+   * 返回 true 表示事件已被消费，false 表示触发退出应用。
+   */
+  public static handleMobileBack(context: {
+    showLibraryModal: { value: boolean };
+    showSettingsModal: { value: boolean };
+    showMobileLiveSheet?: { value: boolean };
+    isLiveFullscreen?: { value: boolean };
+    activeVideo: { value: any };
+    isLivePlayback: { value: boolean };
+    searchKeyword?: { value: string };
+    closePlayer: () => void;
+    closeLivePlayer: () => void;
+    goHome?: () => void;
+    showToast: (msg: string, duration?: number) => void;
+    flushHistory: () => void;
+  }): boolean {
+    // 1. 输入框聚焦时先退出编辑
+    if (typeof document !== 'undefined') {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+        activeEl.blur();
+        return true;
+      }
+    }
+
+    // 2. 关闭手机端直播选台底部抽屉
+    if (context.showMobileLiveSheet?.value) {
+      context.showMobileLiveSheet.value = false;
+      return true;
+    }
+
+    // 3. 关闭弹窗
+    if (context.showLibraryModal.value) {
+      context.showLibraryModal.value = false;
+      return true;
+    }
+    if (context.showSettingsModal.value) {
+      context.showSettingsModal.value = false;
+      return true;
+    }
+
+    // 4. 检查其他可见弹窗 (投屏等)
+    if (typeof document !== 'undefined') {
+      const overlay = Array.from(document.querySelectorAll<HTMLElement>('.modal-overlay'))
+        .find(el => {
+          const style = getComputedStyle(el);
+          return style.visibility !== 'hidden' && style.display !== 'none';
+        });
+      if (overlay) {
+        const closeBtn = overlay.querySelector<HTMLElement>(
+          '.close-modal-btn, .close-btn, .modal-close, [data-close]'
+        );
+        if (closeBtn) closeBtn.click();
+        return true;
+      }
+    }
+
+    // 5. 退出直播全屏 / 原生播放器全屏
+    if (context.isLiveFullscreen?.value) {
+      context.isLiveFullscreen.value = false;
+      return true;
+    }
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+      return true;
+    }
+
+    // 6. 关闭点播播放器（返回影片列表）；直播模式作为一级 Tab 直接走退出确认，不退回无频道的待机页
+    if (!context.isLivePlayback.value && context.activeVideo.value) {
+      context.closePlayer();
+      return true;
+    }
+
+    // 7. 点播搜索结果页先返回首页瀑布流
+    if (!context.isLivePlayback.value && context.searchKeyword?.value.trim() && context.goHome) {
+      context.goHome();
+      return true;
+    }
+
+    // 8. 顶层页面双击退出
+    context.flushHistory();
+    const now = Date.now();
+    if (now >= this._lastMobileBackTime && now - this._lastMobileBackTime < 2500) {
+      return false; // 返回 false 让调用方执行 exitApp
+    }
+    this._lastMobileBackTime = now;
+    context.showToast('⚠️ 再按一次退出 Nexus Player', 2500);
+    return true;
+  }
+
+  private static _lastMobileBackTime = 0;
 
   /**
    * 全局键盘/遥控器 KeyDown 统一处理器
@@ -168,9 +263,15 @@ export class TvRemoteService {
         action = 'OK';
         break;
       case 'Escape':
-      case 'Backspace':
       case 'GoBack':
         action = 'BACK';
+        break;
+      case 'Backspace':
+        // Backspace acts as BACK only on TV devices; on phones/tablets it's the
+        // normal delete key and must not trigger navigation.
+        if (this.isTvDevice()) {
+          action = 'BACK';
+        }
         break;
       case 'ContextMenu':
       case 'Menu':

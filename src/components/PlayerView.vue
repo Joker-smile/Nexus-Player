@@ -747,6 +747,31 @@ const initPlayer = (url: string) => {
   }
 };
 
+const formatTimeStr = (sec: number): string => {
+  const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
+  const m = Math.floor(safeSec / 60);
+  const s = Math.floor(safeSec % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+};
+
+const showSeekTip = (
+  direction: 'forward' | 'backward',
+  delta: number,
+  targetTime?: number,
+  hideDelayMs = 1500,
+) => {
+  if (!instance) return;
+  seekTipDirection.value = direction;
+  const cur = formatTimeStr(targetTime ?? instance.currentTime);
+  const dur = formatTimeStr(instance.duration || 0);
+  seekTip.value = `${direction === 'forward' ? '快进' : '快退'} ${delta}s (${cur} / ${dur})`;
+  if (seekTipTimer) clearTimeout(seekTipTimer);
+  seekTipTimer = setTimeout(() => {
+    seekTip.value = '';
+    seekTipTimer = null;
+  }, hideDelayMs);
+};
+
 // 键盘快捷键监听
 const handleKeyDown = (e: KeyboardEvent) => {
   const target = e.target as HTMLElement;
@@ -755,25 +780,6 @@ const handleKeyDown = (e: KeyboardEvent) => {
   }
 
   if (!instance) return;
-
-  const formatTimeStr = (sec: number): string => {
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
-
-  const showSeekTip = (direction: 'forward' | 'backward', delta: number) => {
-    if (!instance) return;
-    seekTipDirection.value = direction;
-    const cur = formatTimeStr(instance.currentTime);
-    const dur = formatTimeStr(instance.duration || 0);
-    seekTip.value = `${direction === 'forward' ? '快进' : '快退'} ${delta}s (${cur} / ${dur})`;
-    if (seekTipTimer) clearTimeout(seekTipTimer);
-    seekTipTimer = setTimeout(() => {
-      seekTip.value = '';
-      seekTipTimer = null;
-    }, 1500);
-  };
 
   switch (e.key) {
     case ' ':
@@ -828,15 +834,82 @@ watch([() => props.videoUrl, () => props.currentLineIdx], ([newUrl]) => {
   }
 });
 
+// 触摸手势：水平滑动快进/快退 (仅非直播模式)
+let touchStartX = 0;
+let touchStartY = 0;
+let touchStartTime = 0;
+let isSeeking = false;
+let pendingSeekTime: number | null = null;
+
+const handleTouchStart = (e: TouchEvent) => {
+  if (props.isLive || !instance) return;
+  const touch = e.touches[0];
+  if (!touch) return;
+  touchStartX = touch.clientX;
+  touchStartY = touch.clientY;
+  touchStartTime = Number.isFinite(instance.currentTime) ? instance.currentTime : 0;
+  isSeeking = false;
+  pendingSeekTime = null;
+};
+
+const handleTouchMove = (e: TouchEvent) => {
+  if (props.isLive || !instance) return;
+  const touch = e.touches[0];
+  if (!touch) return;
+  const dx = touch.clientX - touchStartX;
+  const dy = touch.clientY - touchStartY;
+
+  // 只处理水平滑动（偏移量大于垂直方向的 2 倍）
+  if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 2) {
+    isSeeking = true;
+    // 每 150px 滑动对应 15 秒
+    const seekDelta = (dx / 150) * 15;
+    const duration = Number.isFinite(instance.duration) ? instance.duration : 0;
+    const targetTime = Math.max(0, Math.min(duration, touchStartTime + seekDelta));
+    pendingSeekTime = targetTime;
+
+    showSeekTip(
+      seekDelta > 0 ? 'forward' : 'backward',
+      Math.abs(Math.round(seekDelta)),
+      targetTime,
+      2000,
+    );
+  }
+};
+
+const handleTouchEnd = () => {
+  if (props.isLive || !instance || !isSeeking) {
+    isSeeking = false;
+    pendingSeekTime = null;
+    return;
+  }
+  if (pendingSeekTime !== null) {
+    instance.seek = pendingSeekTime;
+  }
+  isSeeking = false;
+  pendingSeekTime = null;
+};
+
 onMounted(() => {
   if (props.videoUrl) {
     initPlayer(props.videoUrl);
   }
   window.addEventListener('keydown', handleKeyDown);
+  // 播放器触摸手势
+  if (artRef.value) {
+    artRef.value.addEventListener('touchstart', handleTouchStart, { passive: true });
+    artRef.value.addEventListener('touchmove', handleTouchMove, { passive: true });
+    artRef.value.addEventListener('touchend', handleTouchEnd, { passive: true });
+  }
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeyDown);
+  if (artRef.value) {
+    artRef.value.removeEventListener('touchstart', handleTouchStart);
+    artRef.value.removeEventListener('touchmove', handleTouchMove);
+    artRef.value.removeEventListener('touchend', handleTouchEnd);
+  }
   destroyPlayer();
   // 切台时 PlayerView 会重建：若仍处于应用内全屏，不要提前恢复系统栏/方向
   if (!isAppFullscreen() && !(typeof document !== 'undefined' && document.fullscreenElement)) {
@@ -1220,5 +1293,19 @@ onBeforeUnmount(() => {
 
 .seek-icon {
   font-size: 26px;
+}
+
+@media (max-width: 600px) {
+  .seek-tip-banner {
+    padding: 10px 18px;
+    font-size: 14px;
+    gap: 8px;
+    border-radius: 12px;
+    white-space: nowrap;
+  }
+
+  .seek-icon {
+    font-size: 18px;
+  }
 }
 </style>
