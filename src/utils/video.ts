@@ -16,6 +16,46 @@ export function isDirectVideoUrl(url: string): boolean {
 }
 
 /**
+ * 剥离本地 Electron 代理（127.0.0.1:PORT/live?url=...）或 Vite 开发代理（/api/proxy?url=...）包装，
+ * 还原真实上游媒体 URL 以准确识别流格式。
+ */
+export function unwrapStreamProxyUrl(url: string): string {
+  const normalized = normalizePlayUrl(url);
+  if (!normalized) return '';
+  try {
+    const parsed = new URL(normalized, 'http://localhost');
+    const nestedUrl = parsed.searchParams.get('url');
+    if (nestedUrl && /^https?:\/\//i.test(nestedUrl)) {
+      return nestedUrl;
+    }
+    if (parsed.pathname.startsWith('/api/proxy/http/')) {
+      return `http://${parsed.pathname.slice('/api/proxy/http/'.length)}${parsed.search}`;
+    }
+    if (parsed.pathname.startsWith('/api/proxy/https/')) {
+      return `https://${parsed.pathname.slice('/api/proxy/https/'.length)}${parsed.search}`;
+    }
+  } catch {
+    // 非法 URL 保持原样回退检测
+  }
+  return normalized;
+}
+
+/**
+ * 判断地址是否应走 HLS (Hls.js / 原生 m3u8) 管线：
+ * - 先剥离 Electron / Dev 本地代理外衣再匹配 `.m3u8`；
+ * - 直播频道默认视作 HLS 流（除非显式为 mp4/webm/flv/mkv/mov 直链）。
+ */
+export function isHlsStreamUrl(url: string, isLive: boolean = false): boolean {
+  const unwrapped = unwrapStreamProxyUrl(url);
+  if (!unwrapped) return false;
+  if (/\.m3u8(?:[?#]|$)/i.test(unwrapped)) return true;
+  if (isLive) {
+    return !/\.(?:mp4|webm|ogg|flv|mkv|mov)(?:[?#]|$)/i.test(unwrapped);
+  }
+  return false;
+}
+
+/**
  * 选择默认线路：优先第一条带直链的线路。
  * 量子/光速/非凡等采集站现在会同时下发「网页播放页」和「m3u8 直链」两条线路，
  * 老逻辑固定选第 2 条，遇到线路顺序变化就会选到 HTML 页导致“无法播放”。

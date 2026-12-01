@@ -89,6 +89,7 @@ import Artplayer from 'artplayer';
 import Hls from 'hls.js';
 import DlnaModal from './DlnaModal.vue';
 import { LiveTvService } from '../services/liveTvService';
+import { isHlsStreamUrl } from '../utils/video';
 import { lockLandscape, unlockOrientation, setImmersive } from '../services/screenOrientation';
 
 const props = defineProps<{
@@ -97,6 +98,7 @@ const props = defineProps<{
   epName?: string;
   sourceName?: string;
   currentLineIdx?: number;
+  reloadSeq?: number;
   initialTime?: number;
   isLive?: boolean;
   liveCodec?: string;
@@ -190,7 +192,7 @@ const resolveElectronStreamUrl = async (rawUrl: string): Promise<string> => {
 const handleManualRetry = () => {
   liveRetryCount.value = 0;
   errorMessage.value = '正在重新拉取最新直链...';
-  emit('refreshLiveStream');
+  emit('refreshLiveStream', true);
 };
 
 const handleVodManualRetry = () => {
@@ -204,6 +206,7 @@ let hlsInstance: Hls | null = null;
 let timeoutTimer: any = null;
 let autoSwitchTimer: any = null;
 let stallTimer: any = null;
+let codecCheckTimer: any = null;
 let stallRecoverCount = 0;
 let vodNetworkRetryCount = 0;
 let vodMediaRetryCount = 0;
@@ -272,6 +275,10 @@ const markPlaybackStarted = () => {
   clearStartupWatchdog();
   clearStallTimer();
   stallRecoverCount = 0;
+  liveRetryCount.value = 0;
+  if (!codecBlocked.value) {
+    errorMessage.value = '';
+  }
 };
 
 /** 视频元素当前是否真的在正常出画面/声音（某些 WebView 可能丢事件，以此兜底） */
@@ -352,6 +359,10 @@ const destroyPlayer = () => {
   clearStartupWatchdog();
   clearAutoSwitchTimer();
   clearStallTimer();
+  if (codecCheckTimer) {
+    clearTimeout(codecCheckTimer);
+    codecCheckTimer = null;
+  }
   stallRecoverCount = 0;
   vodNetworkRetryCount = 0;
   vodMediaRetryCount = 0;
@@ -411,9 +422,9 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
   }
 
   const onLoadedMetadata = () => {
-    // 点播：元数据到达只说明播放列表通了，画面未必出得来；转入 frames 阶段继续看门狗。
-    // 直播：沿用原行为，元数据到达即视为起播成功（黑屏由编码检测兜底）。
-    if (props.isLive) {
+    // 元数据到达只说明播放列表/流头已通，若尚未进入可播帧状态则转入 frames 阶段继续看门狗，
+    // 防止切片 403/卡顿黑屏时看门狗提前撤防。
+    if (props.isLive && video.readyState >= 2 && (!video.paused || video.videoHeight > 0)) {
       markPlaybackStarted();
     } else if (startupStage === 'manifest') {
       startupStage = 'frames';
@@ -459,7 +470,9 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
 
   // 检测纯音频无画面情况 (部分 HEVC 频道设备无硬件解码)
   if (props.isLive) {
-    setTimeout(() => {
+    if (codecCheckTimer) clearTimeout(codecCheckTimer);
+    codecCheckTimer = setTimeout(() => {
+      codecCheckTimer = null;
       if (video && !video.paused && video.readyState >= 3 && video.videoHeight === 0) {
         const activeLevel = hlsInstance?.levels?.[Math.max(0, hlsInstance.currentLevel || 0)];
         const codec =
@@ -610,16 +623,12 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
     }
 
     hlsInstance.on(Hls.Events.MANIFEST_PARSED, function (_, data) {
-      // 直播：manifest 通了就交给编码检测与直播重连逻辑
-      if (props.isLive) {
-        markPlaybackStarted();
-      } else if (startupStage === 'manifest') {
-        // 点播：播放列表到了，但还没有画面，继续等待首个切片可播放
+      // 播放列表到达但画面尚未出流时继续观察 frames 阶段，避免切片 403/黑屏卡死时看门狗失效
+      if (startupStage === 'manifest') {
         startupStage = 'frames';
         armStartupWatchdog();
       }
       if (!codecBlocked.value) errorMessage.value = '';
-      liveRetryCount.value = 0;
 
       if (props.isLive) {
         // 读取 manifest 中真实的视频编码：HEVC 且设备不支持时立即提示（而不是等 6 秒黑屏）
@@ -654,7 +663,9 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
         armStartupWatchdog();
       }
       if (!codecBlocked.value) errorMessage.value = '';
-      liveRetryCount.value = 0;
+      if (video.readyState >= 3) {
+        liveRetryCount.value = 0;
+      }
       vodNetworkRetryCount = 0;
       vodMediaRetryCount = 0;
     });
@@ -672,24 +683,41 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
           }
         } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           if (props.isLive) {
-            // 直播网络错误限次重试，避免失效源无限转圈不出错误提示
+            const httpCode = (data as any)?.response?.code;
+            const isManifestOrAuthFailure =
+              data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+              data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT ||
+              data.details === Hls.ErrorDetails.LEVEL_LOAD_ERROR ||
+              data.details === Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT ||
+              httpCode === 403 ||
+              httpCode === 404 ||
+              httpCode === 410;
+
+            // 直播网络错误限次重试；清单失效/403/404 或二次重连直接刷新最新直链，不再原地死等旧签名
             if (liveRetryCount.value < 2) {
               liveRetryCount.value++;
-              console.warn(`HLS 网络连接异常，第 ${liveRetryCount.value}/2 次重连:`, data.details);
-              // 画面/声音实际在播时静默恢复，不再弹「连接不稳定」打断观看
+              console.warn(`HLS 网络连接异常，第 ${liveRetryCount.value}/2 次重连:`, data.details, httpCode ?? '');
               if (!isVideoActuallyPlaying()) {
-                errorMessage.value = `直播流连接不稳定 (正在重连 ${liveRetryCount.value}/2)...`;
+                errorMessage.value = isManifestOrAuthFailure
+                  ? `直播直链失效或无响应 (正在刷新直链 ${liveRetryCount.value}/2)...`
+                  : `直播流连接不稳定 (正在重连 ${liveRetryCount.value}/2)...`;
               }
-              if (timeoutTimer) clearTimeout(timeoutTimer);
-              setTimeout(() => {
-                hlsInstance?.startLoad();
-              }, 1200);
+              armStartupWatchdog();
+              if (isManifestOrAuthFailure || liveRetryCount.value >= 2) {
+                setTimeout(() => {
+                  emit('refreshLiveStream');
+                }, 600);
+              } else {
+                setTimeout(() => {
+                  hlsInstance?.startLoad();
+                }, 1200);
+              }
             } else if (!isVideoActuallyPlaying()) {
               console.warn('HLS 网络致命异常，停止重试:', data.details);
               errorMessage.value = LiveTvService.isHdripThrottled()
                 ? 'hd.rip 直播源限流冷却中，请稍后重试或切换其他频道。'
                 : '直播源连接中断，请点击下方「刷新直链」或切换其他频道。';
-              if (timeoutTimer) clearTimeout(timeoutTimer);
+              clearStartupWatchdog();
             }
           } else {
             // 端口协议不匹配时（https:999 实际只开 http）先尝试一次 HTTP 降级
@@ -716,13 +744,13 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
               if (!isVideoActuallyPlaying()) {
                 errorMessage.value = `直播直链加载异常 (正在重连 ${liveRetryCount.value}/2)...`;
               }
-              if (timeoutTimer) clearTimeout(timeoutTimer);
+              armStartupWatchdog();
               setTimeout(() => {
                 emit('refreshLiveStream');
-              }, 1500);
+              }, 800);
             } else if (!isVideoActuallyPlaying()) {
               errorMessage.value = '直播源连接中断，请点击下方按钮重新获取直链或切换其他频道。';
-              if (timeoutTimer) clearTimeout(timeoutTimer);
+              clearStartupWatchdog();
             }
           } else {
             scheduleAutoSwitch('当前线路失效或无响应，正在自动切至备用线路...');
@@ -760,7 +788,7 @@ const initPlayer = (url: string) => {
 
   try {
     const savedVolume = parseFloat(localStorage.getItem('NEXUS_PLAYER_VOLUME') || '0.8');
-    const isHlsSource = /\.m3u8(?:[?#]|$)/i.test(targetUrl);
+    const isHlsSource = isHlsStreamUrl(targetUrl, Boolean(props.isLive));
 
     const option: any = {
       container: artRef.value,
@@ -854,8 +882,32 @@ const initPlayer = (url: string) => {
       }
     });
 
+    const confirmArtPlaying = () => {
+      if (isVideoActuallyPlaying() || (instance?.video && instance.video.readyState >= 2)) {
+        markPlaybackStarted();
+      }
+      const v = instance?.video as HTMLVideoElement | undefined;
+      if (v && v.videoHeight > 0) {
+        realHeight.value = v.videoHeight;
+        currentQualityText.value = getHonestQualityLabel(v.videoHeight);
+      }
+    };
+
+    instance.on('video:canplay', confirmArtPlaying);
+    instance.on('video:playing', () => {
+      markPlaybackStarted();
+      const v = instance?.video as HTMLVideoElement | undefined;
+      if (v && v.videoHeight > 0) {
+        realHeight.value = v.videoHeight;
+        currentQualityText.value = getHonestQualityLabel(v.videoHeight);
+      }
+    });
+
     instance.on('video:timeupdate', () => {
       if (instance && instance.currentTime > 0) {
+        if (startupStage !== 'ready' || (errorMessage.value && !codecBlocked.value)) {
+          markPlaybackStarted();
+        }
         emit('timeUpdate', {
           currentTime: instance.currentTime,
           duration: instance.duration || 0,
@@ -881,9 +933,11 @@ const initPlayer = (url: string) => {
           if (!isVideoActuallyPlaying()) {
             errorMessage.value = `直播源加载失败 (正在重连 ${liveRetryCount.value}/2)...`;
           }
-          setTimeout(() => emit('refreshLiveStream'), 1200);
+          armStartupWatchdog();
+          setTimeout(() => emit('refreshLiveStream'), 800);
         } else if (!isVideoActuallyPlaying()) {
           errorMessage.value = '直播源连接中断，请点击下方按钮重新获取直链或切换其他频道。';
+          clearStartupWatchdog();
         }
       } else {
         scheduleAutoSwitch('资源加载失败，正在自动切换备用线路...');
@@ -974,7 +1028,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
   }
 };
 
-watch([() => props.videoUrl, () => props.currentLineIdx], ([newUrl]) => {
+watch([() => props.videoUrl, () => props.currentLineIdx, () => props.reloadSeq], ([newUrl]) => {
   if (newUrl) {
     initPlayer(newUrl as string);
   } else {

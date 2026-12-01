@@ -335,29 +335,34 @@ function pipeUpstream(req, res, targetUrl, redirectsLeft) {
       remoteRes.on('data', chunk => body += chunk);
       remoteRes.on('end', () => {
         const query = u.search;
-        const baseUrl = targetUrl.slice(0, targetUrl.lastIndexOf('/') + 1);
+        const wrapSubUrl = (rawRef) => {
+          let resolved = rawRef;
+          try {
+            resolved = new URL(rawRef, targetUrl).toString();
+          } catch (e) {}
+          if (query && !resolved.includes('?')) {
+            resolved += query;
+          }
+          return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(resolved)}&token=${proxyToken}`;
+        };
 
         const rewritten = body.split('\n').map(line => {
           const trimmed = line.trim();
-          if (!trimmed || trimmed.startsWith('#')) return line;
-
-          let fullTsUrl = trimmed;
-          if (!fullTsUrl.startsWith('http://') && !fullTsUrl.startsWith('https://')) {
-            fullTsUrl = baseUrl + trimmed;
+          if (!trimmed) return line;
+          if (trimmed.startsWith('#')) {
+            return line.replace(/URI="([^"]+)"/g, (_m, uri) => `URI="${wrapSubUrl(uri)}"`);
           }
-          if (query && !fullTsUrl.includes('?')) {
-            fullTsUrl += query;
-          }
-
-          return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(fullTsUrl)}&token=${proxyToken}`;
+          return wrapSubUrl(trimmed);
         }).join('\n');
 
-        res.writeHead(200, {
-          'Content-Type': 'application/vnd.apple.mpegurl',
-          'Content-Length': Buffer.byteLength(rewritten),
-          'Access-Control-Allow-Origin': '*'
-        });
-        res.end(rewritten);
+        if (!res.writableEnded) {
+          res.writeHead(200, {
+            'Content-Type': 'application/vnd.apple.mpegurl',
+            'Content-Length': Buffer.byteLength(rewritten),
+            'Access-Control-Allow-Origin': '*'
+          });
+          res.end(rewritten);
+        }
       });
     } else {
       // 直接透传音视频分片二进制流
@@ -376,7 +381,9 @@ function pipeUpstream(req, res, targetUrl, redirectsLeft) {
     if (!res.headersSent) {
       res.writeHead(502, { 'Content-Type': 'text/plain' });
     }
-    res.end('Proxy error: ' + err.message);
+    if (!res.writableEnded) {
+      res.end('Proxy error: ' + err.message);
+    }
   });
 
   proxyReq.on('timeout', () => {
@@ -384,7 +391,9 @@ function pipeUpstream(req, res, targetUrl, redirectsLeft) {
     if (!res.headersSent) {
       res.writeHead(504, { 'Content-Type': 'text/plain' });
     }
-    res.end('Proxy timeout');
+    if (!res.writableEnded) {
+      res.end('Proxy timeout');
+    }
   });
 
   // 首个请求透传客户端请求体；重定向后的新请求没有请求体

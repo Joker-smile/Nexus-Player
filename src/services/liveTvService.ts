@@ -424,30 +424,32 @@ export class LiveTvService {
     }
 
     if (playData && playData.url) {
-      const rawUrl: string = playData.url;
-      const refUrl = playData.rawUrl || rawUrl;
+      const resolvedUrl: string = playData.url;
+      const upstreamUrl: string = playData.rawUrl || resolvedUrl;
       // 拿到有效直链说明封禁已解除，复位限流退避
       this.resetHdripThrottle();
       // 解析签名过期时间戳 &e=...
       let expiresAt = nowSec + (playData.sig_ttl || 86400);
-      const match = refUrl.match(/[?&]e=(\d+)/);
+      const match = upstreamUrl.match(/[?&]e=(\d+)/);
       if (match && match[1]) {
         expiresAt = parseInt(match[1], 10);
       }
 
       // 只缓存真实直链，代理地址在返回时实时生成
-      this.streamCache[channelId] = {
-        playUrl: rawUrl,
-        sigTtl: playData.sig_ttl || 86400,
-        expiresAt,
-        cachedAt: Date.now()
-      };
+      if (!isLocalProxyUrl(upstreamUrl)) {
+        this.streamCache[channelId] = {
+          playUrl: upstreamUrl,
+          sigTtl: playData.sig_ttl || 86400,
+          expiresAt,
+          cachedAt: Date.now()
+        };
 
-      try {
-        localStorage.setItem(STREAM_CACHE_KEY, JSON.stringify(this.streamCache));
-      } catch (e) {}
+        try {
+          localStorage.setItem(STREAM_CACHE_KEY, JSON.stringify(this.streamCache));
+        } catch (e) {}
+      }
 
-      return this.proxyIfNeeded(rawUrl);
+      return isLocalProxyUrl(resolvedUrl) ? resolvedUrl : this.proxyIfNeeded(upstreamUrl);
     }
 
     // 若获取失败但有旧的可用直链，作为兜底返回（限流冷却中的强制刷新除外——旧直链必然已被封禁）

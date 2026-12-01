@@ -471,9 +471,11 @@
                 :epName="currentEpisodeName"
                 :sourceName="currentLineName"
                 :currentLineIdx="currentLineIndex"
+                :reloadSeq="liveReloadSeq"
                 :initialTime="currentInitialTime"
                 :isLive="true"
                 :liveCodec="currentLiveChannel?.codec"
+                :externalError="externalPlayerError"
                 @close="closeLivePlayer"
                 @autoSwitchLine="handleAutoSwitchLine"
                 @refreshLiveStream="handleRefreshLiveStream"
@@ -880,6 +882,7 @@ const switchingChannelId = ref<number | null>(null);
 const isLivePlayback = ref(false);
 const liveSidebarSearch = ref('');
 const liveStreamVersion = ref(0);
+const liveReloadSeq = ref(0);
 
 // 全局浮层提示 Toast 状态与触发方法
 const toastMessage = ref('');
@@ -1290,6 +1293,7 @@ const playLiveChannel = async (channel: LiveChannel) => {
     // 确保当前依然停留在直播模式且未切换至其他频道（防异步返回错位）
     if (switchingChannelId.value === channel.id && currentNavMode.value === 'live') {
       switchingChannelId.value = null;
+      externalPlayerError.value = '';
       currentLiveChannel.value = channel;
       currentEpisodeName.value = channel.name;
       currentEpisodeUrl.value = streamUrl;
@@ -1314,6 +1318,7 @@ const playLiveChannel = async (channel: LiveChannel) => {
       };
       currentLineIndex.value = 0;
       currentInitialTime.value = 0;
+      liveReloadSeq.value = 0;
       liveStreamVersion.value++;
       savePlayingState();
       triggerTvOsd();
@@ -1367,28 +1372,37 @@ const switchToH264Channel = () => {
 
 // 自动或手动强制刷新频道直链
 let lastLiveRefreshAt = 0;
-const handleRefreshLiveStream = async () => {
-  if (!currentLiveChannel.value) return;
-  // 3 秒冷却：避免看门狗自动重连与手动刷新叠在一起连续触发
-  if (Date.now() - lastLiveRefreshAt < 3000) return;
+const handleRefreshLiveStream = async (manualOrEvent?: boolean | Event) => {
+  const targetChannel = currentLiveChannel.value;
+  if (!targetChannel) return;
+  const isManual =
+    manualOrEvent === true ||
+    (typeof Event !== 'undefined' && manualOrEvent instanceof Event);
+  // 3 秒冷却仅限看门狗/异常自动重连，避免叠在一起连续触发；用户手动点击刷新立即执行
+  if (!isManual && Date.now() - lastLiveRefreshAt < 3000) return;
   lastLiveRefreshAt = Date.now();
-  console.log('[Live] 触发强制刷新频道直链:', currentLiveChannel.value.name);
-  showToast(`正在刷新 [${currentLiveChannel.value.name}] 直链...`, 2000);
+  console.log('[Live] 触发强制刷新频道直链:', targetChannel.name, isManual ? '(手动)' : '(自动)');
+  showToast(`正在刷新 [${targetChannel.name}] 直链...`, 2000);
   try {
-    const freshUrl = await LiveTvService.refreshStreamUrl(currentLiveChannel.value.id);
+    const freshUrl = await LiveTvService.refreshStreamUrl(targetChannel.id);
+    if (currentLiveChannel.value?.id !== targetChannel.id || currentNavMode.value !== 'live') {
+      return;
+    }
+    externalPlayerError.value = '';
     currentEpisodeUrl.value = freshUrl;
-    // 注意：这里不再自增 liveStreamVersion。
-    // 旧实现强制重挂载播放器组件，会把 liveRetryCount 重置为 0，
-    // 导致「重连 1/2 → 刷新 → 重挂载 → 又 1/2」无限循环；
-    // 现在只换 URL，由 videoUrl 监听器原地重建播放管线，重连计数得以跨刷新累计，
-    // 两次失败后正常停止并给出最终提示。
     if (activeVideo.value && activeVideo.value.lines[0]?.episodes[0]) {
       activeVideo.value.lines[0].episodes[0].url = freshUrl;
     }
+    // 即使新直链与旧字符串相同，也通过 liveReloadSeq 原地重建播放器管线；
+    // 同时不递增 liveStreamVersion，保留组件内的 liveRetryCount 防止无限重连。
+    liveReloadSeq.value++;
+    savePlayingState();
     showToast(`✅ 直链刷新成功`, 2000);
   } catch (err: any) {
     console.error('[Live] 强制刷新直链失败:', err);
-    showLiveErrorToast(`❌ ${err?.message || '刷新直链失败，请稍后重试'}`);
+    const msg = err?.message || '刷新直链失败，请稍后重试';
+    externalPlayerError.value = msg;
+    showLiveErrorToast(`❌ ${msg}`);
   }
 };
 
@@ -2165,6 +2179,10 @@ onMounted(() => {
   }
 
   const restored = isTvDevice ? false : restorePlayingState();
+  if (restored && isLivePlayback.value && currentLiveChannel.value) {
+    // 会话恢复的直播直链可能带有旧端口或过期签名，启动时主动重新拉取有效直链
+    playLiveChannel(currentLiveChannel.value);
+  }
   fetchLiveChannels().then(() => {
     // 只有用户上次停留在直播模式时才自动播放首个频道，尊重“影视点播”偏好
     if (
