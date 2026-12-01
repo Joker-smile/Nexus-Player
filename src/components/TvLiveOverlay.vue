@@ -305,6 +305,16 @@ watch(() => props.showMainMenu, (val) => {
   }
 });
 
+// 抽屉打开期间换台（遥控上下台 / 数字选台）时，抽屉光标跟随当前频道
+watch(() => props.currentChannel?.id, () => {
+  if (!props.showDrawer) return;
+  const idx = filteredChannels.value.findIndex(c => c.id === props.currentChannel?.id);
+  if (idx !== -1) {
+    focusedChannelIndex.value = idx;
+    nextTick(() => scrollToFocusedChannel());
+  }
+});
+
 const scrollToFocusedChannel = (instant = false) => {
   if (focusedChannelEl.value && focusedChannelEl.value.scrollIntoView) {
     focusedChannelEl.value.scrollIntoView({ block: 'nearest', behavior: instant ? 'auto' : 'smooth' });

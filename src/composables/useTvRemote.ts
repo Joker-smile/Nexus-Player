@@ -436,6 +436,19 @@ export function useTvRemote(ctx: TvRemoteContext) {
     focusedLiveChannelIndex.value = len > 0 ? Math.min(focusedLiveChannelIndex.value, len - 1) : 0;
   });
 
+  // 换台（遥控上下台 / 数字选台 / 快捷换台）后，左侧频道列表的光标跟随当前频道，
+  // 避免「已经换了台，左侧高亮还停在旧频道」。
+  watch(() => ctx.currentLiveChannel.value?.id, (id) => {
+    if (!id) return;
+    const idx = ctx.filteredLiveChannels.value.findIndex(c => c.id === id);
+    if (idx < 0) return;
+    const wasSameIndex = focusedLiveChannelIndex.value === idx;
+    focusedLiveChannelIndex.value = idx;
+    if (!wasSameIndex && liveFocusArea.value === 'channel') {
+      scrollFocusedLiveChannelIntoView();
+    }
+  });
+
   // 进入直播全屏后顶部栏被完全遮挡，重置顶部栏焦点避免按键被隐藏区域拦截
   watch(isLiveFullscreen, (full) => {
     if (full) {

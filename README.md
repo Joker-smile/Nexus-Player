@@ -2,7 +2,7 @@
 
 > **基于 Electron 45 + Vue 3 + Vite + ArtPlayer 5 + HLS.js + Capacitor 构建的高性能全平台桌面与移动端播放器。**
 
-[![Version](https://img.shields.io/badge/version-1.0.13-6366f1.svg)](README.md)
+[![Version](https://img.shields.io/badge/version-1.0.14-6366f1.svg)](README.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android-blue.svg)](README.md)
 [![Electron](https://img.shields.io/badge/Electron-45.2.2-9061f9.svg)](README.md)
 [![Vue](https://img.shields.io/badge/Vue-3.4-42b883.svg)](README.md)
@@ -23,9 +23,9 @@
 
 | Releases 产物名称 | 运行平台 | 特性说明与使用指南 |
 | :--- | :--- | :--- |
-| **`NexusPlayer-1.0.13-win-portable.exe`** | **Windows 64位** | **推荐！单文件绿色独立版**。单一 `.exe` 文件，随身 U 盘双击即开即用，纯绿色不写注册表。 |
-| **`NexusPlayer-1.0.13-arm64.dmg`** / **`mac.zip`** | **macOS (Mac)** | 苹果 Mac 原生桌面端。因为是开源免签应用，**首次打开如果提示“文件已损坏”或“无法验证开发者”，请在应用图标上按住 `Control` 键并右键选择“打开”即可，或通过终端执行 `sudo xattr -rd com.apple.quarantine /Applications/NexusPlayer.app` 解除限制**。 |
-| **`NexusPlayer-1.0.13.apk`** | **Android (安卓)** | **推荐！手机平板专用版本**。支持全局 16:9 横屏/竖屏完美自适应布局，隐藏重复元素，手感顺滑。Release 版本已启用 R8 代码压缩与资源裁剪，体积更小。 |
+| **`NexusPlayer-1.0.14-win-portable.exe`** | **Windows 64位** | **推荐！单文件绿色独立版**。单一 `.exe` 文件，随身 U 盘双击即开即用，纯绿色不写注册表。 |
+| **`NexusPlayer-1.0.14-arm64.dmg`** / **`mac.zip`** | **macOS (Mac)** | 苹果 Mac 原生桌面端。因为是开源免签应用，**首次打开如果提示“文件已损坏”或“无法验证开发者”，请在应用图标上按住 `Control` 键并右键选择“打开”即可，或通过终端执行 `sudo xattr -rd com.apple.quarantine /Applications/NexusPlayer.app` 解除限制**。 |
+| **`NexusPlayer-1.0.14.apk`** | **Android (安卓)** | **推荐！手机平板专用版本**。支持全局 16:9 横屏/竖屏完美自适应布局，隐藏重复元素，手感顺滑。Release 版本已启用 R8 代码压缩与资源裁剪，体积更小。 |
 
 ---
 
@@ -139,6 +139,10 @@
 - **直播「⭐ 常看」**：收藏频道独立存储，不再写入观看历史；观看历史双层过滤直播记录。
 - **代码清理**：移除无运行时作用的 `parserUrl` 解析接口配置、死代码与无用文件（详见 CHANGELOG）。
 
+### 15. 🎮 1.0.14 直播上下台光标跟随
+
+- **遥控上下台后列表光标不跟随**：按 `CHANNEL_UP/DOWN` 换台时播放已切到新频道，但左侧频道列表的焦点仍停在旧频道。现在当前频道变化后，列表光标同步移动并自动滚动到可见位置；全屏选台抽屉打开时同样跟随。
+
 ---
 
 ## 📦 编译与开发命令指南
@@ -172,7 +176,7 @@ pnpm run build:check
 ### 🪟 2. 桌面端打包 (Windows / macOS)
 ```bash
 # 自动清理进程并打包 Windows 独立免安装版 (.exe)
-# 产物位置: release/NexusPlayer-1.0.13-win-portable.exe
+# 产物位置: release/NexusPlayer-1.0.14-win-portable.exe
 pnpm run build:win
 
 # 打包 macOS 客户端 (.dmg / .zip) - 需要在 Mac 系统环境运行
@@ -201,8 +205,8 @@ cd android
 ./gradlew assembleRelease
 ```
 > 编译完成后，Android 安装包将生成于此路径：
-> `android/app/build/outputs/apk/debug/NexusPlayer-1.0.13.apk`
-> `android/app/build/outputs/apk/release/NexusPlayer-1.0.13.apk`
+> `android/app/build/outputs/apk/debug/NexusPlayer-1.0.14.apk`
+> `android/app/build/outputs/apk/release/NexusPlayer-1.0.14.apk`
 
 > **🔑 固定签名说明**：Release APK 使用仓库内置的固定证书 `android/keystore/nexus-release.jks`（alias: `nexus`），
 > 保证本地与 GitHub Actions 构建的包签名一致，各版本之间可直接覆盖升级。
@@ -222,7 +226,7 @@ pc_player/
 │       └── build.yml      # GitHub Actions 跨平台 (Win/Mac) 云端自动打包工作流
 ├── android/               # Capacitor 安卓原生工程目录
 │   └── app/build/outputs/apk/debug/
-│       └── NexusPlayer-1.0.13.apk  # 编译打包生成的安卓 APK 安装包
+│       └── NexusPlayer-1.0.14.apk  # 编译打包生成的安卓 APK 安装包
 ├── build/                 # 应用品牌图标资源 (icon.ico / icon.png)
 ├── capacitor.config.json  # Capacitor 安卓 APK 移动端打包配置文件
 ├── electron/              # Electron 主进程与 IPC 层 (main.js / preload.js)
@@ -246,7 +250,7 @@ pc_player/
 │   │   └── __tests__/     # Vitest 单元测试
 │   └── App.vue            # 主界面 (TitleBar、导航栏、追番侧边栏按钮、手机端全屏 16:9 自适应)
 ├── CHANGELOG.md           # 版本更新日志
-├── release/               # 桌面打包产物目录 (NexusPlayer-1.0.13-win-portable.exe)
+├── release/               # 桌面打包产物目录 (NexusPlayer-1.0.14-win-portable.exe)
 ├── vitest.config.ts       # 单元测试配置
 ├── package.json           # 依赖配置与构建脚本
 └── README.md              # 本说明文档
