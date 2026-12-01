@@ -123,13 +123,21 @@ export class UserLibraryService {
   static getHistory(): WatchHistoryItem[] {
     if (historyCache === null) {
       const parsed = readJson<WatchHistoryItem[]>(HISTORY_KEY, []);
-      historyCache = Array.isArray(parsed) ? parsed : [];
+      const rawList = Array.isArray(parsed) ? parsed : [];
+      const cleaned = rawList.filter(
+        h => h && typeof h.videoId === 'string' && !h.videoId.startsWith('live_') && !String(h.type || '').startsWith('电视直播')
+      );
+      if (cleaned.length !== rawList.length) {
+        writeJson(HISTORY_KEY, cleaned);
+      }
+      historyCache = cleaned;
     }
     return historyCache;
   }
 
   static saveWatchHistory(item: Omit<WatchHistoryItem, 'updatedAt'>): void {
     if (!item.videoId || !item.epUrl) return;
+    if (item.videoId.startsWith('live_') || String(item.type || '').startsWith('电视直播')) return;
     const history = this.getHistory();
 
     // 同一影片只保留最近一条记录

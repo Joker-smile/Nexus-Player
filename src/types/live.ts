@@ -14,6 +14,7 @@ export interface LiveChannel {
 
 export type LiveCategory =
   | '全部'
+  | '⭐ 常看'
   | '港澳台'
   | '台湾精选'
   | '新闻资讯'

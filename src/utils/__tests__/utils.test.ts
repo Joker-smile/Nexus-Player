@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatDate, formatTime } from '../time';
-import { normalizeTitle } from '../text';
+import { normalizeTitle, cleanHtmlText, decodeHtmlEntities } from '../text';
 import { detectCategory } from '../live';
 
 afterEach(() => {
@@ -33,6 +33,17 @@ describe('normalizeTitle', () => {
     expect(normalizeTitle('  哪吒 之 魔童闹海 ')).toBe('哪吒之魔童闹海');
     expect(normalizeTitle('The  Matrix!')).toBe('thematrix');
     expect(normalizeTitle('《流浪地球2》')).toBe('流浪地球2');
+  });
+});
+
+describe('HTML 文本清理', () => {
+  it('解码常见命名实体与数字实体', () => {
+    expect(decodeHtmlEntities('A&nbsp;B &amp; C &#39;D&#x27;')).toBe("A B & C 'D'");
+  });
+
+  it('去标签、解实体并压缩空白', () => {
+    expect(cleanHtmlText('<p>简介&nbsp;内容</p><br/>  第二段  ')).toBe('简介 内容 第二段');
+    expect(cleanHtmlText('')).toBe('');
   });
 });
 

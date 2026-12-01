@@ -2,11 +2,14 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { VideoDetail } from '../types/video';
 import { SettingsService, type VideoSource } from './settingsService';
 import { countDistinctSourceGroups, dedupeVideos, mergeVideoLists, parsePlayLines } from '../utils/video';
-import { normalizeTitle } from '../utils/text';
+import { cleanHtmlText, normalizeTitle } from '../utils/text';
 
 const LATEST_CACHE_KEY = 'NEXUS_LATEST_CACHE_V2';
 const LATEST_CACHE_TTL = 10 * 60 * 1000; // 10 分钟
 const MULTI_LINE_TTL = 5 * 60 * 1000; // 5 分钟
+// 单源补全超时：任一采集站挂起都不能拖住整轮多源搜索
+const MULTI_LINE_SOURCE_TIMEOUT = 7000;
+const MULTI_LINE_SOURCE_TIMEOUT_FORCE = 4500;
 
 interface LatestCachePayload {
   savedAt: number;
@@ -134,25 +137,27 @@ export class VideoService {
   }
 
   /**
-   * 确保选中的视频拥有多线路备份（带 5 分钟缓存与并发去重）
+   * 确保选中的视频拥有多线路备份（带 5 分钟缓存与并发去重；forceRefresh 可在播放失败时强制拉取全网其余源）
    */
-  static async ensureMultiLineVideo(video: VideoDetail): Promise<VideoDetail> {
+  static async ensureMultiLineVideo(video: VideoDetail, forceRefresh: boolean = false): Promise<VideoDetail> {
     if (!video) return video;
 
     const key = normalizeTitle(video.title);
 
     // 搜索结果 / 之前的补全结果直接复用
-    const cached = this.multiLineCache.get(key);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.data;
-    }
+    if (!forceRefresh) {
+      const cached = this.multiLineCache.get(key);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.data;
+      }
 
-    // 已经覆盖 2 个以上独立采集源时无需再次全网搜索。
-    // 注意：同一采集站现在会返回「网页播放页 + m3u8 直链」两条线路，
-    // 不能只按 lines.length 判断，否则会误以为已有多源备份而跳过补全。
-    if (countDistinctSourceGroups(video.lines) >= 2) {
-      this.setMultiLineCache(video);
-      return video;
+      // 已经覆盖 2 个以上独立采集源时无需再次全网搜索。
+      // 注意：同一采集站现在会返回「网页播放页 + m3u8 直链」两条线路，
+      // 不能只按 lines.length 判断，否则会误以为已有多源备份而跳过补全。
+      if (countDistinctSourceGroups(video.lines) >= 2) {
+        this.setMultiLineCache(video);
+        return video;
+      }
     }
 
     const inflight = this.multiLineInflight.get(key);
@@ -164,9 +169,17 @@ export class VideoService {
 
       try {
         const params = { ac: 'detail', wd: video.title.trim() };
-        const promises = activeSources.map(source => this.fetchMacCmsApi(source, params));
-        const resultsArrays = await Promise.all(promises);
-        const merged = mergeVideoLists([video], ...resultsArrays);
+        const timeout = forceRefresh ? MULTI_LINE_SOURCE_TIMEOUT_FORCE : MULTI_LINE_SOURCE_TIMEOUT;
+        // 每个源独立超时：慢源不会阻塞整轮补全，避免「自动换源要等 20 秒」
+        const resultsArrays = await Promise.all(
+          activeSources.map(source =>
+            this.withTimeout(this.fetchMacCmsApi(source, params), timeout)
+          )
+        );
+        const validResults = resultsArrays.filter(
+          (list): list is VideoDetail[] => Array.isArray(list) && list.length > 0
+        );
+        const merged = mergeVideoLists([video], ...validResults);
         const result = merged.length > 0 ? merged[0] : video;
         this.setMultiLineCache(result);
         return result;
@@ -192,18 +205,6 @@ export class VideoService {
       try {
         localStorage.removeItem(LATEST_CACHE_KEY);
       } catch (e) {}
-    }
-  }
-
-  /**
-   * 预加载最近更新（保留原有对外接口）
-   */
-  static async getPreloadedUpdates(): Promise<VideoDetail[]> {
-    try {
-      return await this.getLatestUpdates(1);
-    } catch (err) {
-      console.error('[Web视频源] 预加载失败:', err);
-      return [];
     }
   }
 
@@ -234,6 +235,27 @@ export class VideoService {
     this.multiLineCache.set(key, {
       data: video,
       expiresAt: Date.now() + MULTI_LINE_TTL,
+    });
+  }
+
+  /**
+   * 给任意 Promise 加超时（超时/异常都返回 null），用于多源并发时隔离慢源。
+   */
+  private static withTimeout<T>(task: Promise<T>, ms: number): Promise<T | null> {
+    return new Promise(resolve => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        resolve(null);
+      }, ms);
+      const finish = (value: T | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      task.then(value => finish(value), () => finish(null));
     });
   }
 
@@ -297,7 +319,7 @@ export class VideoService {
       }
 
       if (data && data.list && Array.isArray(data.list)) {
-        return data.list.map((item: any) => this.formatNativeAppItem(item, source));
+        return data.list.map((item: any) => this.formatNativeAppItem(item));
       }
       return [];
     } catch (err) {
@@ -309,17 +331,17 @@ export class VideoService {
   /**
    * 格式化视频数据模型 (包含更新时间与最新剧集集数)
    */
-  private static formatNativeAppItem(item: any, source?: VideoSource): VideoDetail {
+  private static formatNativeAppItem(item: any): VideoDetail {
     const rawPlayUrl = item.vod_play_url || '';
     const rawFromStr = item.vod_play_from || '极速专线';
-    const lines = parsePlayLines(rawPlayUrl, rawFromStr, source?.parserUrl);
+    const lines = parsePlayLines(rawPlayUrl, rawFromStr);
 
     let timeStr = item.vod_time || '';
     if (timeStr && timeStr.length >= 16) {
       timeStr = timeStr.substring(0, 16);
     }
 
-    let remarksStr = (item.vod_remarks || '').trim();
+    let remarksStr = cleanHtmlText(item.vod_remarks || '');
     if (!remarksStr && lines.length > 0 && lines[0].episodes.length > 0) {
       const eps = lines[0].episodes;
       remarksStr = `更新至 ${eps[eps.length - 1].name}`;
@@ -328,14 +350,14 @@ export class VideoService {
 
     return {
       id: String(item.vod_id || Math.random()),
-      title: item.vod_name || '未命名影视',
+      title: cleanHtmlText(item.vod_name || '') || '未命名影视',
       cover: item.vod_pic || '',
-      type: item.type_name || '影视',
-      year: item.vod_year || '2024',
-      area: item.vod_area || '全网',
-      actor: item.vod_actor || '',
-      director: item.vod_director || '',
-      desc: item.vod_content ? item.vod_content.replace(/<[^>]+>/g, '').trim() : '暂无详细简介',
+      type: cleanHtmlText(item.type_name || '') || '影视',
+      year: cleanHtmlText(item.vod_year || '') || '2024',
+      area: cleanHtmlText(item.vod_area || '') || '全网',
+      actor: cleanHtmlText(item.vod_actor || ''),
+      director: cleanHtmlText(item.vod_director || ''),
+      desc: cleanHtmlText(item.vod_content || '') || '暂无详细简介',
       remarks: remarksStr,
       updateTime: timeStr,
       lines: lines,

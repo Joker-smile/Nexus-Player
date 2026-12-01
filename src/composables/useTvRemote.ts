@@ -13,7 +13,7 @@ import { TvRemoteService, type TvKeyEvent } from '../services/tvRemoteService';
 export interface TvRemoteContext {
   currentNavMode: Ref<'vod' | 'live'>;
   activeVideo: Ref<VideoDetail | null>;
-  videoList: Ref<VideoDetail[]>;
+  videoList: Ref<VideoDetail[]> | ComputedRef<VideoDetail[]>;
   showLibraryModal: Ref<boolean>;
   showSettingsModal: Ref<boolean>;
   isElectron: Ref<boolean>;
@@ -29,6 +29,8 @@ export interface TvRemoteContext {
   epGroups: ComputedRef<{ label: string; episodes: VideoEpisode[] }[]>;
   searchInputRef: Ref<HTMLInputElement | null>;
   searchKeyword: Ref<string>;
+  vodCategories?: ComputedRef<string[]>;
+  selectedVodCategory?: Ref<string>;
   switchNavMode: (mode: 'vod' | 'live') => void;
   playLiveChannel: (channel: LiveChannel) => void;
   closePlayer: () => void;
@@ -37,7 +39,6 @@ export interface TvRemoteContext {
   playEpisode: (ep: VideoEpisode) => void;
   goHome: () => void;
   doSearch: (page?: number) => void;
-  loadLatestUpdates: (page?: number, forceRefresh?: boolean) => void;
   openFavoritesModal: () => void;
   openHistoryModal: () => void;
   loadNextPage: () => void;
@@ -52,7 +53,6 @@ export function useTvRemote(ctx: TvRemoteContext) {
   const focusedLiveChannelIndex = ref(0);
   const focusedLiveCatIndex = ref(0);
   const focusedLiveChannelEl = ref<any>(null);
-  const liveChannelsListRef = ref<HTMLElement | null>(null);
 
   // TV 专版遥控状态与抽屉管理
   const showTvOsd = ref(false);
@@ -63,8 +63,8 @@ export function useTvRemote(ctx: TvRemoteContext) {
   let tvNumInputTimer: any = null;
   const focusedVodIndex = ref(0);
 
-  // 影视点播焦点区域：顶部栏 / 海报网格 / 播放器 / 线路 / 剧集分组 / 剧集网格
-  const vodFocusArea = ref<'header' | 'grid' | 'player' | 'line' | 'group' | 'episode'>('grid');
+  // 影视点播焦点区域：顶部栏 / 频道分类 / 海报网格 / 播放器 / 线路 / 剧集分组 / 剧集网格
+  const vodFocusArea = ref<'header' | 'vod-cat' | 'grid' | 'player' | 'line' | 'group' | 'episode'>('grid');
   // 电视端默认进入直播，顶部栏焦点也直接落在“电视直播”上
   const headerFocusKey = ref(ctx.currentNavMode.value === 'live' ? 'nav-live' : 'nav-vod');
   const focusedLineIndex = ref(0);
@@ -318,6 +318,16 @@ export function useTvRemote(ctx: TvRemoteContext) {
     });
   };
 
+  const scrollVodCatIntoView = () => {
+    nextTick(() => {
+      const el = document.querySelector('.vod-cat-pill.is-tv-focused');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    });
+  };
+
+  const hasVodCatBar = (): boolean =>
+    !ctx.searchKeyword.value.trim() && Boolean(ctx.vodCategories && ctx.vodCategories.value.length > 1);
+
   const moveHeaderFocus = (delta: number) => {
     const keys = headerFocusKeys.value;
     if (keys.length === 0) return;
@@ -507,6 +517,9 @@ export function useTvRemote(ctx: TvRemoteContext) {
             nextTick(() => {
               document.querySelector('.player-left')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             });
+          } else if (hasVodCatBar()) {
+            vodFocusArea.value = 'vod-cat';
+            scrollVodCatIntoView();
           } else {
             vodFocusArea.value = 'grid';
             scrollToFocusedVod();
@@ -541,6 +554,14 @@ export function useTvRemote(ctx: TvRemoteContext) {
           handleTvNumberInput(e.num);
           return true;
         }
+        if (e.action === 'CHANNEL_UP') {
+          playPrevChannel();
+          return true;
+        }
+        if (e.action === 'CHANNEL_DOWN') {
+          playNextChannel();
+          return true;
+        }
 
         // A.1 全屏直播模式
         if (isLiveFullscreen.value) {
@@ -565,6 +586,9 @@ export function useTvRemote(ctx: TvRemoteContext) {
           return false;
         }
 
+        const catCols = getGridColumnCount('.iptv-categories', 4);
+        const catLen = ctx.liveCategories.length;
+
         if (e.action === 'DOWN') {
           if (liveFocusArea.value === 'channel') {
             if (ctx.filteredLiveChannels.value.length > 0) {
@@ -573,8 +597,15 @@ export function useTvRemote(ctx: TvRemoteContext) {
             }
             return true;
           } else if (liveFocusArea.value === 'cat') {
-            liveFocusArea.value = 'channel';
-            syncLiveChannelFocus();
+            const curIdx = ctx.liveCategories.indexOf(ctx.selectedLiveCategory.value);
+            const nextCatIdx = curIdx + catCols;
+            if (nextCatIdx < catLen) {
+              selectLiveCategory(ctx.liveCategories[nextCatIdx], nextCatIdx);
+            } else {
+              liveFocusArea.value = 'channel';
+              syncLiveChannelFocus();
+              scrollFocusedLiveChannelIntoView();
+            }
             return true;
           }
         } else if (e.action === 'UP') {
@@ -588,10 +619,16 @@ export function useTvRemote(ctx: TvRemoteContext) {
             }
             return true;
           } else if (liveFocusArea.value === 'cat') {
-            // 从直播分类继续向上进入顶部栏
-            vodFocusArea.value = 'header';
-            headerFocusKey.value = 'nav-live';
-            scrollHeaderFocusIntoView();
+            const curIdx = ctx.liveCategories.indexOf(ctx.selectedLiveCategory.value);
+            const prevCatIdx = curIdx - catCols;
+            if (prevCatIdx >= 0) {
+              selectLiveCategory(ctx.liveCategories[prevCatIdx], prevCatIdx);
+            } else {
+              // 顶行分类继续向上进入顶部栏
+              vodFocusArea.value = 'header';
+              headerFocusKey.value = 'nav-live';
+              scrollHeaderFocusIntoView();
+            }
             return true;
           }
         } else if (e.action === 'LEFT') {
@@ -609,11 +646,12 @@ export function useTvRemote(ctx: TvRemoteContext) {
         } else if (e.action === 'RIGHT') {
           if (liveFocusArea.value === 'cat') {
             const curIdx = ctx.liveCategories.indexOf(ctx.selectedLiveCategory.value);
-            if (curIdx < ctx.liveCategories.length - 1) {
+            if (curIdx < catLen - 1) {
               selectLiveCategory(ctx.liveCategories[curIdx + 1], curIdx + 1);
             } else {
               liveFocusArea.value = 'channel';
               syncLiveChannelFocus();
+              scrollFocusedLiveChannelIntoView();
             }
             return true;
           } else if (liveFocusArea.value === 'channel') {
@@ -631,6 +669,7 @@ export function useTvRemote(ctx: TvRemoteContext) {
           } else if (liveFocusArea.value === 'cat') {
             liveFocusArea.value = 'channel';
             syncLiveChannelFocus();
+            scrollFocusedLiveChannelIntoView();
             return true;
           }
         } else if (e.action === 'BACK') {
@@ -685,6 +724,13 @@ export function useTvRemote(ctx: TvRemoteContext) {
             }
 
             if (e.action === 'OK') {
+              // 错误遮罩出现时（所有源都失败 / 直播超时），遥控器 OK 直接触发遮罩上的
+              // 第一个操作按钮，避免用户无法用遥控器切源或刷新直链。
+              const maskBtn = document.querySelector<HTMLElement>('.player-error-mask .retry-btn');
+              if (maskBtn) {
+                maskBtn.click();
+                return true;
+              }
               if (isNativeFullscreen) {
                 // 全屏观影时按 OK 切换暂停/播放，不打断沉浸体验
                 const videoEl = document.querySelector<HTMLVideoElement>('.player-left video');
@@ -861,6 +907,47 @@ export function useTvRemote(ctx: TvRemoteContext) {
           return false;
         }
 
+        // B.2 频道分类胶囊栏焦点
+        if (vodFocusArea.value === 'vod-cat' && hasVodCatBar() && ctx.vodCategories && ctx.selectedVodCategory) {
+          const cats = ctx.vodCategories.value;
+          const curCatIdx = Math.max(0, cats.indexOf(ctx.selectedVodCategory.value));
+          if (e.action === 'LEFT') {
+            ctx.selectedVodCategory.value = cats[Math.max(0, curCatIdx - 1)];
+            scrollVodCatIntoView();
+            return true;
+          }
+          if (e.action === 'RIGHT') {
+            ctx.selectedVodCategory.value = cats[Math.min(cats.length - 1, curCatIdx + 1)];
+            scrollVodCatIntoView();
+            return true;
+          }
+          if (e.action === 'DOWN' || e.action === 'OK') {
+            vodFocusArea.value = 'grid';
+            focusedVodIndex.value = 0;
+            scrollToFocusedVod();
+            return true;
+          }
+          if (e.action === 'UP') {
+            vodFocusArea.value = 'header';
+            if (!headerFocusKeys.value.includes(headerFocusKey.value)) {
+              headerFocusKey.value = 'nav-vod';
+            }
+            scrollHeaderFocusIntoView();
+            return true;
+          }
+          if (e.action === 'BACK') {
+            if (ctx.selectedVodCategory.value !== '全部') {
+              ctx.selectedVodCategory.value = '全部';
+              scrollVodCatIntoView();
+            } else {
+              vodFocusArea.value = 'grid';
+              scrollToFocusedVod();
+            }
+            return true;
+          }
+          return true;
+        }
+
         // B.3 影视点播海报网格方向键移动（动态列数，适配不同电视分辨率）
         const cols = getGridColumnCount('.video-grid', 4);
         if (e.action === 'RIGHT') {
@@ -882,12 +969,17 @@ export function useTvRemote(ctx: TvRemoteContext) {
         } else if (e.action === 'UP') {
           const prevIdx = focusedVodIndex.value - cols;
           if (prevIdx < 0) {
-            // 第一行继续向上 → 进入顶部栏
-            vodFocusArea.value = 'header';
-            if (!headerFocusKeys.value.includes(headerFocusKey.value)) {
-              headerFocusKey.value = 'nav-vod';
+            // 第一行继续向上 → 有分类胶囊栏时先进入分类，否则进入顶部栏
+            if (hasVodCatBar()) {
+              vodFocusArea.value = 'vod-cat';
+              scrollVodCatIntoView();
+            } else {
+              vodFocusArea.value = 'header';
+              if (!headerFocusKeys.value.includes(headerFocusKey.value)) {
+                headerFocusKey.value = 'nav-vod';
+              }
+              scrollHeaderFocusIntoView();
             }
-            scrollHeaderFocusIntoView();
             return true;
           }
           focusedVodIndex.value = prevIdx;
@@ -923,7 +1015,6 @@ export function useTvRemote(ctx: TvRemoteContext) {
     focusedLiveChannelIndex,
     focusedLiveCatIndex,
     focusedLiveChannelEl,
-    liveChannelsListRef,
     showTvOsd,
     showTvDrawer,
     showTvMainMenu,
@@ -941,7 +1032,6 @@ export function useTvRemote(ctx: TvRemoteContext) {
     playPrevChannel,
     playNextChannel,
     onTvSelectCategory,
-    handleTvExitApp,
     forceExitApp,
     setupTvRemoteKeys,
   };

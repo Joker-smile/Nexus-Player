@@ -11,7 +11,6 @@ function createContext(overrides: Partial<Parameters<typeof TvRemoteService.hand
     isLivePlayback: { value: false },
     searchKeyword: { value: '' },
     closePlayer: vi.fn(),
-    closeLivePlayer: vi.fn(),
     goHome: vi.fn(),
     showToast: vi.fn(),
     flushHistory: vi.fn(),
@@ -63,7 +62,7 @@ describe('TvRemoteService.handleMobileBack', () => {
 
     expect(consumed).toBe(true);
     expect(ctx.isLiveFullscreen.value).toBe(false);
-    expect(ctx.closeLivePlayer).not.toHaveBeenCalled();
+    expect(ctx.closePlayer).not.toHaveBeenCalled();
   });
 
   it('点播播放中按返回关闭播放器，不触发退出应用', () => {
@@ -104,7 +103,7 @@ describe('TvRemoteService.handleMobileBack', () => {
 
     // 第一次按返回：提示再按一次退出，不关闭正在播放的直播
     expect(TvRemoteService.handleMobileBack(ctx)).toBe(true);
-    expect(ctx.closeLivePlayer).not.toHaveBeenCalled();
+    expect(ctx.closePlayer).not.toHaveBeenCalled();
     expect(ctx.flushHistory).toHaveBeenCalledTimes(1);
     expect(ctx.showToast).toHaveBeenCalledTimes(1);
 

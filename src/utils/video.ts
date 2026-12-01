@@ -16,15 +16,6 @@ export function isDirectVideoUrl(url: string): boolean {
 }
 
 /**
- * 是否为“网页播放页”（如 /share/xxx、/play/xxx）。
- * 这类地址返回 HTML，播放器不能直接当 m3u8 使用，只能作为最后兜底。
- */
-export function isWebPlayerUrl(url: string): boolean {
-  if (!url) return false;
-  return /\/(?:share|play)\//i.test(url) || !isDirectVideoUrl(url);
-}
-
-/**
  * 选择默认线路：优先第一条带直链的线路。
  * 量子/光速/非凡等采集站现在会同时下发「网页播放页」和「m3u8 直链」两条线路，
  * 老逻辑固定选第 2 条，遇到线路顺序变化就会选到 HTML 页导致“无法播放”。
@@ -35,6 +26,56 @@ export function findPreferredLineIndex(lines: VideoSourceLine[] | undefined): nu
     (line.episodes || []).some(ep => isDirectVideoUrl(ep.url))
   );
   return directIdx >= 0 ? directIdx : 0;
+}
+
+/**
+ * 查找下一条尚未尝试且包含可播放直链的备用线路索引。
+ * 优先匹配包含同名/同集号直链且 URL 不同的线路；全部尝试完毕时返回 -1（避免死循环）。
+ */
+export function findNextPlayableLineIndex(
+  lines: VideoSourceLine[] | undefined,
+  currentIdx: number,
+  triedIndices: Set<number>,
+  currentEpisodeName: string = '',
+  failedUrls?: Set<string>
+): number {
+  if (!lines || lines.length === 0) return -1;
+
+  const currentNumStr = currentEpisodeName.replace(/[^0-9]/g, '');
+  const currentNum = currentNumStr ? parseInt(currentNumStr, 10) : NaN;
+
+  const resolveLineTargetUrl = (line: VideoSourceLine): string => {
+    const eps = line.episodes || [];
+    if (eps.length === 0) return '';
+    if (currentEpisodeName) {
+      const exact = eps.find(e => e.name === currentEpisodeName);
+      if (exact) return exact.url;
+      if (!Number.isNaN(currentNum)) {
+        const byNum = eps.find(e => {
+          const numStr = e.name.replace(/[^0-9]/g, '');
+          return numStr ? parseInt(numStr, 10) === currentNum : false;
+        });
+        if (byNum) return byNum.url;
+      }
+    }
+    const firstDirect = eps.find(e => isDirectVideoUrl(e.url));
+    return firstDirect ? firstDirect.url : eps[0].url;
+  };
+
+  let fallbackCandidate = -1;
+  for (let step = 1; step <= lines.length; step++) {
+    const candidate = (currentIdx + step) % lines.length;
+    if (candidate === currentIdx || triedIndices.has(candidate)) continue;
+    const targetUrl = resolveLineTargetUrl(lines[candidate]);
+    if (!isDirectVideoUrl(targetUrl)) continue;
+    if (failedUrls && failedUrls.has(normalizePlayUrl(targetUrl))) {
+      if (fallbackCandidate === -1) fallbackCandidate = candidate;
+      continue;
+    }
+    return candidate;
+  }
+
+  return fallbackCandidate;
 }
 
 /**
@@ -76,7 +117,7 @@ const SOURCE_NAME_MAP: Record<string, string> = {
  * 解析 MacCMS 的 vod_play_from / vod_play_url 多线路结构。
  * 格式示例：from = "lzm3u8$$$gsm3u8"，url = "第01集$url#第02集$url$$$第01集$url"
  */
-export function parsePlayLines(playUrl: string, fromStr: string, parserUrl?: string): VideoSourceLine[] {
+export function parsePlayLines(playUrl: string, fromStr: string): VideoSourceLine[] {
   if (!playUrl) return [];
 
   const lineSources = (fromStr || '').split('$$$');
@@ -129,9 +170,19 @@ export function parsePlayLines(playUrl: string, fromStr: string, parserUrl?: str
     });
 
     if (episodes.length > 0) {
-      result.push({ sourceName: finalName, episodes, parserUrl });
+      result.push({ sourceName: finalName, episodes });
     }
   });
+
+  // 同一部影片同时下发「网页播放页」和直链时，网页播放页无法直接交给播放器，
+  // 留着只会让用户切到一条必然失败的线路，这里直接过滤掉。
+  const hasDirectLine = result.some(line => line.episodes.some(ep => isDirectVideoUrl(ep.url)));
+  if (hasDirectLine) {
+    const playable = result.filter(line =>
+      !line.episodes.every(ep => /\/(?:share|play)\//i.test(ep.url))
+    );
+    if (playable.length > 0) return playable;
+  }
 
   return result;
 }

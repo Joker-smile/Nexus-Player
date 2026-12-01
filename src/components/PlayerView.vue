@@ -4,25 +4,21 @@
     <div v-if="!isLive" class="player-header">
       <div class="left-actions">
         <button class="back-btn" @click="$emit('close')" title="返回列表 (Esc)">
-          ← 返回列表
+          ← 返回
         </button>
         <div class="playing-info">
-          <span class="playing-dot" :class="{ 'live-dot': isLive }"></span>
-          <span class="playing-title">{{ title }}</span>
-          <span class="live-tag" v-if="isLive">🔴 电视直播</span>
-          <span class="playing-ep" v-else-if="epName"> - {{ epName }}</span>
-          <span class="source-badge" v-if="sourceName">📡 {{ sourceName }}</span>
+          <span class="playing-dot"></span>
+          <span class="playing-title" :title="title">{{ title }}</span>
+          <span class="playing-ep" v-if="epName">· {{ epName }}</span>
+          <span class="source-badge" v-if="sourceName" :title="sourceName">{{ sourceName }}</span>
           <span class="quality-badge" :class="qualityClass">
             {{ currentQualityText }}
           </span>
         </div>
       </div>
       <div class="right-actions">
-        <button v-if="isLive" class="refresh-live-btn" @click="handleManualRetry" title="直链过期或画面卡顿？点击立即强制刷新直链">
-          🔄 强制刷新直链
-        </button>
         <span class="shortcut-tip" title="快捷键: [空格] 暂停/播放 | [←/→] 快退/快进 15s | [↑/↓] 音量 | [F] 全屏">
-          ⌨️ 快捷键支持
+          ⌨️
         </span>
         <button class="close-btn" @click="$emit('close')" title="关闭播放器 (Esc)">✕</button>
       </div>
@@ -48,9 +44,14 @@
           <button v-if="isLive" class="retry-btn live-refresh-btn" @click="handleManualRetry">
             🔄 立即强制刷新直链
           </button>
-          <button v-else class="retry-btn" @click="$emit('autoSwitchLine')">
-            🔄 切换备用线路
-          </button>
+          <div v-else class="vod-error-actions">
+            <button class="retry-btn" @click="$emit('manualSwitchLine')">
+              🔄 切换备用线路
+            </button>
+            <button class="retry-btn retry-current-btn" @click="handleVodManualRetry">
+              ↻ 重试当前线路
+            </button>
+          </div>
         </div>
       </div>
 
@@ -95,15 +96,14 @@ const props = defineProps<{
   title: string;
   epName?: string;
   sourceName?: string;
-  lines?: any[];
   currentLineIdx?: number;
   initialTime?: number;
   isLive?: boolean;
-  liveChannelId?: number;
   liveCodec?: string;
+  externalError?: string;
 }>();
 
-const emit = defineEmits(['close', 'ended', 'autoSwitchLine', 'switchLine', 'timeUpdate', 'refreshLiveStream', 'requestChannelSwitch']);
+const emit = defineEmits(['close', 'ended', 'autoSwitchLine', 'manualSwitchLine', 'timeUpdate', 'refreshLiveStream', 'requestChannelSwitch']);
 
 const artRef = ref<HTMLDivElement | null>(null);
 const currentQualityText = ref('加载中...');
@@ -193,17 +193,62 @@ const handleManualRetry = () => {
   emit('refreshLiveStream');
 };
 
+const handleVodManualRetry = () => {
+  if (props.videoUrl) {
+    initPlayer(props.videoUrl);
+  }
+};
+
 let instance: Artplayer | null = null;
 let hlsInstance: Hls | null = null;
 let timeoutTimer: any = null;
+let autoSwitchTimer: any = null;
 let stallTimer: any = null;
 let stallRecoverCount = 0;
+let vodNetworkRetryCount = 0;
+let vodMediaRetryCount = 0;
+
+// 起播阶段看门狗：
+// manifest 阶段只需要拉一个很小的播放列表，超时就是坏源，必须尽快切；
+// frames 阶段才开始容忍弱网缓冲（切片体积大）。
+type StartupStage = 'manifest' | 'frames' | 'ready';
+let startupStage: StartupStage = 'manifest';
+// 同一条线路只允许发起一次自动切源，避免看门狗 / HLS 错误 / 播放器 error 三路并发重复切线
+let autoSwitchRequested = false;
 
 // HTTPS 非标准端口兼容：极少数老线路只开放 http://host:999，
 // 首次仍优先用 https 直连，失败后才降级重试一次（不再无条件改写端口协议）。
 let currentSourceUrl = '';
 let lastInitUrl = '';
 let httpFallbackTried = false;
+
+const clearStartupWatchdog = () => {
+  if (timeoutTimer) {
+    clearTimeout(timeoutTimer);
+    timeoutTimer = null;
+  }
+};
+
+const clearAutoSwitchTimer = () => {
+  if (autoSwitchTimer) {
+    clearTimeout(autoSwitchTimer);
+    autoSwitchTimer = null;
+  }
+};
+
+const scheduleAutoSwitch = (msg: string, delayMs: number = 900) => {
+  if (props.isLive) return;
+  if (autoSwitchRequested) return;
+  autoSwitchRequested = true;
+  clearStartupWatchdog();
+  clearStallTimer();
+  clearAutoSwitchTimer();
+  errorMessage.value = msg;
+  autoSwitchTimer = setTimeout(() => {
+    autoSwitchTimer = null;
+    emit('autoSwitchLine', currentSourceUrl);
+  }, delayMs);
+};
 
 const tryHttpFallback = (): boolean => {
   if (props.isLive || httpFallbackTried) return false;
@@ -222,6 +267,46 @@ const clearStallTimer = () => {
   }
 };
 
+const markPlaybackStarted = () => {
+  startupStage = 'ready';
+  clearStartupWatchdog();
+  clearStallTimer();
+  stallRecoverCount = 0;
+};
+
+// 起播看门狗：manifest 阶段 9s，出流阶段 12s；直播沿用 12s。
+// 只有真正进入可播放状态（playing / 已缓冲足够数据）才算成功，避免
+// MANIFEST_PARSED、FRAG_LOADED 这类「元数据到了但画面没起来」过早清掉超时。
+const armStartupWatchdog = () => {
+  clearStartupWatchdog();
+  if (startupStage === 'ready') return;
+  const stageAtArm = startupStage;
+  const delay = props.isLive ? 12000 : stageAtArm === 'manifest' ? 9000 : 12000;
+
+  timeoutTimer = setTimeout(() => {
+    timeoutTimer = null;
+    if (startupStage !== stageAtArm) return; // 阶段已推进，交给新的看门狗
+    if (props.isLive) {
+      if (liveRetryCount.value < 2) {
+        liveRetryCount.value++;
+        errorMessage.value = `直播流网络响应较慢 (正在重连 ${liveRetryCount.value}/2)...`;
+        setTimeout(() => {
+          emit('refreshLiveStream');
+        }, 1500);
+      } else {
+        errorMessage.value = '直播流响应超时，请点击下方「刷新直链」或切换其他频道。';
+      }
+      return;
+    }
+    scheduleAutoSwitch(
+      stageAtArm === 'manifest'
+        ? '当前线路未能加载播放列表，正在自动切换备用线路...'
+        : '当前线路加载超时，正在自动切换备用线路...',
+      stageAtArm === 'manifest' ? 300 : 800,
+    );
+  }, delay);
+};
+
 const qualityClass = computed(() => {
   if (realHeight.value >= 1080) return 'badge-fhd';
   if (realHeight.value >= 720) return 'badge-hd';
@@ -230,12 +315,12 @@ const qualityClass = computed(() => {
 });
 
 const getHonestQualityLabel = (h: number): string => {
-  if (h >= 2160) return `🔥 4K 极清原画 (${h}P)`;
-  if (h >= 1080) return `💎 1080P 蓝光全高清`;
+  if (h >= 2160) return `🔥 4K (${h}P)`;
+  if (h >= 1080) return `💎 1080P 蓝光`;
   if (h >= 720) return `✨ 720P 高清`;
   if (h >= 480) return `📺 480P 标清`;
-  if (h > 0) return `📱 ${h}P 移动低清`;
-  return '🔍 解析清晰度中...';
+  if (h > 0) return `📱 ${h}P`;
+  return '解析中...';
 };
 
 const sanitizeUrl = (rawUrl: string): string => {
@@ -250,12 +335,14 @@ const sanitizeUrl = (rawUrl: string): string => {
  * 彻底销毁上一个播放实例与音频 context，防重音、防复音残留
  */
 const destroyPlayer = () => {
-  if (timeoutTimer) {
-    clearTimeout(timeoutTimer);
-    timeoutTimer = null;
-  }
+  clearStartupWatchdog();
+  clearAutoSwitchTimer();
   clearStallTimer();
   stallRecoverCount = 0;
+  vodNetworkRetryCount = 0;
+  vodMediaRetryCount = 0;
+  startupStage = 'manifest';
+  autoSwitchRequested = false;
 
   // 1. 彻底停用并销毁 HLS 解码器与 TS 切片加载器
   if (hlsInstance) {
@@ -310,7 +397,14 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
   }
 
   const onLoadedMetadata = () => {
-    if (timeoutTimer) clearTimeout(timeoutTimer);
+    // 点播：元数据到达只说明播放列表通了，画面未必出得来；转入 frames 阶段继续看门狗。
+    // 直播：沿用原行为，元数据到达即视为起播成功（黑屏由编码检测兜底）。
+    if (props.isLive) {
+      markPlaybackStarted();
+    } else if (startupStage === 'manifest') {
+      startupStage = 'frames';
+      armStartupWatchdog();
+    }
     if (!codecBlocked.value) errorMessage.value = '';
     realHeight.value = video.videoHeight;
     currentQualityText.value = getHonestQualityLabel(video.videoHeight);
@@ -319,9 +413,7 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
   video.addEventListener('loadedmetadata', onLoadedMetadata, { once: true });
 
   const onPlaying = () => {
-    if (timeoutTimer) clearTimeout(timeoutTimer);
-    clearStallTimer();
-    stallRecoverCount = 0;
+    markPlaybackStarted();
     if (!codecBlocked.value) errorMessage.value = '';
     if (video.videoHeight > 0) {
       realHeight.value = video.videoHeight;
@@ -344,7 +436,7 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
         } catch (e) {}
       } else {
         errorMessage.value = '当前线路网络持续不佳，正在切换备用线路...';
-        emit('autoSwitchLine');
+        emit('autoSwitchLine', currentSourceUrl);
       }
     }, 15000);
   };
@@ -399,16 +491,33 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
       nudgeMaxRetry: 10,
       nudgeOffset: 0.2,
       maxAudioFramesDrift: 1,
-      // --- 弱网容错：更多重试次数 + 退避延迟 ---
-      manifestLoadingTimeOut: 15000,
-      manifestLoadingMaxRetry: 4,
-      manifestLoadingRetryDelay: 800,
-      levelLoadingTimeOut: 15000,
-      levelLoadingMaxRetry: 4,
-      levelLoadingRetryDelay: 800,
-      fragLoadingTimeOut: isMobileDevice ? 25000 : 30000,
-      fragLoadingMaxRetry: 6,
-      fragLoadingRetryDelay: 1000,
+      // --- 弱网容错 ---
+      // hls.js 1.4+ 的旧版 *Loading* 配置项已失效，必须用 LoadPolicy：
+      // manifest / playlist 只是小文件，8 秒拿不到就该切线；切片允许更多重试保弱网。
+      manifestLoadPolicy: {
+        default: {
+          maxTimeToFirstByteMs: 8000,
+          maxLoadTimeMs: 8000,
+          timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 },
+          errorRetry: { maxNumRetry: 1, retryDelayMs: 400, maxRetryDelayMs: 400 },
+        },
+      },
+      playlistLoadPolicy: {
+        default: {
+          maxTimeToFirstByteMs: 8000,
+          maxLoadTimeMs: 8000,
+          timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 },
+          errorRetry: { maxNumRetry: 1, retryDelayMs: 400, maxRetryDelayMs: 400 },
+        },
+      },
+      fragLoadPolicy: {
+        default: {
+          maxTimeToFirstByteMs: isMobileDevice ? 15000 : 12000,
+          maxLoadTimeMs: isMobileDevice ? 60000 : 90000,
+          timeoutRetry: { maxNumRetry: 4, retryDelayMs: 0, maxRetryDelayMs: 0 },
+          errorRetry: { maxNumRetry: 5, retryDelayMs: 1000, maxRetryDelayMs: 8000, backoff: 'exponential' },
+        },
+      },
       // --- 自动码率（ABR）：弱网从低档快速起播，带宽充足自动升档 ---
       abrEwmaDefaultEstimate: 1000000, // 初始带宽估计 1Mbps，不再默认抢占最高码率
       abrBandWidthUpFactor: 0.8,
@@ -487,7 +596,14 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
     }
 
     hlsInstance.on(Hls.Events.MANIFEST_PARSED, function (_, data) {
-      if (timeoutTimer) clearTimeout(timeoutTimer);
+      // 直播：manifest 通了就交给编码检测与直播重连逻辑
+      if (props.isLive) {
+        markPlaybackStarted();
+      } else if (startupStage === 'manifest') {
+        // 点播：播放列表到了，但还没有画面，继续等待首个切片可播放
+        startupStage = 'frames';
+        armStartupWatchdog();
+      }
       if (!codecBlocked.value) errorMessage.value = '';
       liveRetryCount.value = 0;
 
@@ -516,16 +632,30 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
     });
 
     hlsInstance.on(Hls.Events.FRAG_LOADED, function () {
-      if (timeoutTimer) clearTimeout(timeoutTimer);
+      // 切片下载完成不代表已渲染：缓冲足够才认为起播成功，否则继续 frames 看门狗
+      if (startupStage !== 'ready' && video.readyState >= 3) {
+        markPlaybackStarted();
+      } else if (startupStage === 'manifest') {
+        startupStage = 'frames';
+        armStartupWatchdog();
+      }
       if (!codecBlocked.value) errorMessage.value = '';
       liveRetryCount.value = 0;
+      vodNetworkRetryCount = 0;
+      vodMediaRetryCount = 0;
     });
 
     hlsInstance.on(Hls.Events.ERROR, function (_, data) {
       if (data.fatal) {
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          console.warn('HLS 媒体解密/解码异常，尝试自动恢复:', data.details);
-          hlsInstance?.recoverMediaError();
+          if (props.isLive || vodMediaRetryCount < 2) {
+            vodMediaRetryCount++;
+            console.warn(`HLS 媒体解密/解码异常，尝试第 ${vodMediaRetryCount} 次自动恢复:`, data.details);
+            hlsInstance?.recoverMediaError();
+          } else {
+            console.warn('HLS 媒体恢复失败，准备切换备用线路:', data.details);
+            scheduleAutoSwitch('当前线路视频解码异常，正在切至备用线路...');
+          }
         } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           if (props.isLive) {
             // 直播网络错误限次重试，避免失效源无限转圈不出错误提示
@@ -547,8 +677,18 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
           } else {
             // 端口协议不匹配时（https:999 实际只开 http）先尝试一次 HTTP 降级
             if (tryHttpFallback()) return;
-            console.warn('HLS 网络连接异常，尝试重连:', data.details);
-            hlsInstance?.startLoad();
+            if (vodNetworkRetryCount < 1 && startupStage === 'frames') {
+              // 已加载播放列表但切片网络抖动：原地重连一次再切
+              vodNetworkRetryCount++;
+              console.warn('HLS 网络连接异常，尝试重连 1 次:', data.details);
+              hlsInstance?.startLoad();
+            } else {
+              // 播放列表从未加载成功（404/挂起）：原地重试第二次 fatal 常常不再上报，
+              // 直接快速切线（404 场景约 1-2 秒内完成换源）
+              vodNetworkRetryCount++;
+              console.warn('HLS 网络连接失败，准备切换备用线路:', data.details);
+              scheduleAutoSwitch('当前线路无法连接，正在自动切至备用线路...');
+            }
           }
         } else {
           console.warn('HLS 遇到致命异常:', data.details);
@@ -565,11 +705,7 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
               if (timeoutTimer) clearTimeout(timeoutTimer);
             }
           } else {
-            errorMessage.value = '当前线路失效或无响应，自动为您切至备用线路...';
-            if (timeoutTimer) clearTimeout(timeoutTimer);
-            setTimeout(() => {
-              emit('autoSwitchLine');
-            }, 1200);
+            scheduleAutoSwitch('当前线路失效或无响应，正在自动切至备用线路...');
           }
         }
       }
@@ -598,36 +734,18 @@ const initPlayer = (url: string) => {
   destroyPlayer();
   errorMessage.value = '';
   realHeight.value = 0;
-  currentQualityText.value = props.isLive ? '正在连接直播频道...' : '正在加载高清视频...';
+  currentQualityText.value = props.isLive ? '连接中...' : '加载中...';
 
-  timeoutTimer = setTimeout(() => {
-    if (realHeight.value === 0 && !errorMessage.value) {
-      if (props.isLive) {
-        if (liveRetryCount.value < 2) {
-          liveRetryCount.value++;
-          errorMessage.value = `直播流网络响应较慢 (正在重连 ${liveRetryCount.value}/2)...`;
-          setTimeout(() => {
-            emit('refreshLiveStream');
-          }, 1500);
-        } else {
-          errorMessage.value = '直播流响应超时，请点击下方「刷新直链」或切换其他频道。';
-        }
-      } else {
-        errorMessage.value = '当前线路网络响应超时，正在为你无缝切至备用线路...';
-        setTimeout(() => {
-          emit('autoSwitchLine');
-        }, 1200);
-      }
-    }
-  }, props.isLive ? 12000 : 20000); // 弱网下点播起播放宽到 20s，交给重试与 ABR 先自救
+  armStartupWatchdog();
 
   try {
     const savedVolume = parseFloat(localStorage.getItem('NEXUS_PLAYER_VOLUME') || '0.8');
+    const isHlsSource = /\.m3u8(?:[?#]|$)/i.test(targetUrl);
 
     const option: any = {
       container: artRef.value,
       url: targetUrl,
-      type: 'm3u8',
+      type: isHlsSource ? 'm3u8' : '',
       title: `${props.title} ${props.epName || ''}`,
       autoplay: true,
       volume: savedVolume,
@@ -736,10 +854,17 @@ const initPlayer = (url: string) => {
     });
 
     instance.on('error', () => {
-      errorMessage.value = '资源加载失败，自动切换线路...';
-      setTimeout(() => {
-        emit('autoSwitchLine');
-      }, 1200);
+      if (props.isLive) {
+        if (liveRetryCount.value < 2) {
+          liveRetryCount.value++;
+          errorMessage.value = `直播源加载失败 (正在重连 ${liveRetryCount.value}/2)...`;
+          setTimeout(() => emit('refreshLiveStream'), 1200);
+        } else {
+          errorMessage.value = '直播源连接中断，请点击下方按钮重新获取直链或切换其他频道。';
+        }
+      } else {
+        scheduleAutoSwitch('资源加载失败，正在自动切换备用线路...');
+      }
     });
 
   } catch (err) {
@@ -834,10 +959,18 @@ watch([() => props.videoUrl, () => props.currentLineIdx], ([newUrl]) => {
   }
 });
 
-// 触摸手势：水平滑动快进/快退 (仅非直播模式)
+watch(() => props.externalError, (errMsg) => {
+  if (errMsg) {
+    clearAutoSwitchTimer();
+    errorMessage.value = errMsg;
+  }
+});
+
+// 触摸手势：水平滑动快进/快退 (仅非直播模式，且锁定手势方向防止上下滑误触)
 let touchStartX = 0;
 let touchStartY = 0;
 let touchStartTime = 0;
+let touchLockedAxis: 'x' | 'y' | null = null;
 let isSeeking = false;
 let pendingSeekTime: number | null = null;
 
@@ -848,23 +981,30 @@ const handleTouchStart = (e: TouchEvent) => {
   touchStartX = touch.clientX;
   touchStartY = touch.clientY;
   touchStartTime = Number.isFinite(instance.currentTime) ? instance.currentTime : 0;
+  touchLockedAxis = null;
   isSeeking = false;
   pendingSeekTime = null;
 };
 
 const handleTouchMove = (e: TouchEvent) => {
   if (props.isLive || !instance) return;
+  const duration = Number.isFinite(instance.duration) ? instance.duration : 0;
+  if (duration <= 0) return;
   const touch = e.touches[0];
   if (!touch) return;
   const dx = touch.clientX - touchStartX;
   const dy = touch.clientY - touchStartY;
 
-  // 只处理水平滑动（偏移量大于垂直方向的 2 倍）
-  if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 2) {
+  if (!touchLockedAxis) {
+    if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+    touchLockedAxis = Math.abs(dx) > Math.abs(dy) * 1.5 ? 'x' : 'y';
+  }
+  if (touchLockedAxis !== 'x') return;
+
+  if (Math.abs(dx) > 24) {
     isSeeking = true;
     // 每 150px 滑动对应 15 秒
     const seekDelta = (dx / 150) * 15;
-    const duration = Number.isFinite(instance.duration) ? instance.duration : 0;
     const targetTime = Math.max(0, Math.min(duration, touchStartTime + seekDelta));
     pendingSeekTime = targetTime;
 
@@ -879,6 +1019,7 @@ const handleTouchMove = (e: TouchEvent) => {
 
 const handleTouchEnd = () => {
   if (props.isLive || !instance || !isSeeking) {
+    touchLockedAxis = null;
     isSeeking = false;
     pendingSeekTime = null;
     return;
@@ -886,6 +1027,7 @@ const handleTouchEnd = () => {
   if (pendingSeekTime !== null) {
     instance.seek = pendingSeekTime;
   }
+  touchLockedAxis = null;
   isSeeking = false;
   pendingSeekTime = null;
 };
@@ -934,14 +1076,18 @@ onBeforeUnmount(() => {
 }
 
 .player-header {
-  height: 48px;
-  background: rgba(20, 20, 20, 0.95);
-  padding: 0 16px;
+  height: 44px;
+  min-height: 44px;
+  background: rgba(18, 18, 20, 0.96);
+  padding: 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid var(--border-color);
+  gap: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   z-index: 10;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
 }
 
 @media screen and (max-width: 768px) {
@@ -956,35 +1102,52 @@ onBeforeUnmount(() => {
 .left-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .right-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .shortcut-tip {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 1;
   color: var(--text-muted);
-  background: rgba(255, 255, 255, 0.05);
-  padding: 3px 8px;
-  border-radius: 4px;
-  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.06);
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: help;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .back-btn {
-  background: rgba(200, 147, 60, 0.2);
+  background: rgba(200, 147, 60, 0.16);
   color: #e0bc7a;
-  border: 1px solid rgba(200, 147, 60, 0.4);
-  padding: 4px 12px;
-  border-radius: 6px;
-  font-size: 13px;
+  border: 1px solid rgba(200, 147, 60, 0.38);
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.2s;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .back-btn:hover {
@@ -995,17 +1158,21 @@ onBeforeUnmount(() => {
 .playing-info {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 14px;
+  gap: 6px;
+  font-size: 13px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .playing-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   background-color: #22c55e;
   border-radius: 50%;
-  box-shadow: 0 0 10px #22c55e;
+  box-shadow: 0 0 8px #22c55e;
   animation: pulse 2s infinite;
+  flex-shrink: 0;
 }
 
 @keyframes pulse {
@@ -1017,28 +1184,50 @@ onBeforeUnmount(() => {
 .playing-title {
   font-weight: 600;
   color: var(--text-main);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .playing-ep {
-  color: var(--accent-primary);
-  font-weight: 500;
+  color: #d6a54c;
+  font-weight: 600;
+  font-size: 12.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .source-badge {
   font-size: 11px;
-  background: rgba(200, 147, 60, 0.25);
+  background: rgba(200, 147, 60, 0.2);
   color: #f0dfc2;
-  border: 1px solid rgba(200, 147, 60, 0.4);
+  border: 1px solid rgba(200, 147, 60, 0.35);
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: 999px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1200px) {
+  /* 窄屏下右侧面板已高亮当前线路，顶栏隐藏重复线路徽标以保持清爽单行 */
+  .source-badge {
+    display: none;
+  }
 }
 
 .quality-badge {
-  font-size: 10px;
+  font-size: 10.5px;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: 999px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .badge-fhd {
@@ -1062,33 +1251,64 @@ onBeforeUnmount(() => {
 .badge-loading {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text-muted);
-  border: 1px solid var(--border-color);
+  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .close-btn {
-  background: transparent;
+  background: rgba(255, 255, 255, 0.04);
   color: var(--text-muted);
-  font-size: 16px;
-  padding: 4px 8px;
-  border-radius: 4px;
+  font-size: 14px;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .close-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ef4444;
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
 }
 
 .player-body {
   flex: 1;
   width: 100%;
-  height: calc(100% - 48px);
+  height: calc(100% - 44px);
+  min-height: 0;
   position: relative;
 }
 
 .artplayer-app {
   width: 100%;
   height: 100%;
+}
+
+/* 美化 ArtPlayer 默认中央播放状态图标，避免加载前出现生硬的大号灰色圆形图标 */
+.artplayer-app :deep(.art-state) {
+  width: 58px !important;
+  height: 58px !important;
+  border-radius: 50%;
+  background: rgba(20, 20, 22, 0.72);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(200, 147, 60, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.artplayer-app :deep(.art-state svg) {
+  width: 26px !important;
+  height: 26px !important;
+  fill: #e0bc7a !important;
+}
+
+/* 播放中或加载转圈时强制隐藏中心播放按钮，仅在暂停时展示 */
+.artplayer-app :deep(.art-video-player.art-playing .art-state),
+.artplayer-app :deep(.art-video-player.art-loading .art-state) {
+  display: none !important;
+  opacity: 0 !important;
 }
 
 
@@ -1125,6 +1345,10 @@ onBeforeUnmount(() => {
 @media (max-width: 900px) {
   .player-header {
     display: none !important;
+  }
+
+  .player-body {
+    height: 100%;
   }
 }
 
@@ -1184,6 +1408,20 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.vod-error-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.retry-current-btn {
+  background: rgba(255, 255, 255, 0.12);
+  color: #eef0f4;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
 .codec-switch-btn {
   display: block;
   margin: 0 auto 8px;
@@ -1221,48 +1459,6 @@ onBeforeUnmount(() => {
 @keyframes slideDown {
   from { transform: translate(-50%, -20px); opacity: 0; }
   to { transform: translate(-50%, 0); opacity: 1; }
-}
-
-.live-dot {
-  background: #ef4444 !important;
-  box-shadow: 0 0 10px #ef4444 !important;
-  animation: pulseLive 1.5s infinite;
-}
-
-@keyframes pulseLive {
-  0% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.3); opacity: 0.6; }
-  100% { transform: scale(1); opacity: 1; }
-}
-
-.live-tag {
-  background: rgba(239, 68, 68, 0.2);
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-size: 11px;
-  font-weight: 700;
-  margin-left: 6px;
-}
-
-.refresh-live-btn {
-  background: rgba(200, 147, 60, 0.2);
-  color: #e0bc7a;
-  border: 1px solid rgba(200, 147, 60, 0.4);
-  padding: 4px 12px;
-  border-radius: 14px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  margin-right: 12px;
-  transition: all 0.2s;
-}
-
-.refresh-live-btn:hover {
-  background: rgba(200, 147, 60, 0.5);
-  color: #fff;
-  border-color: #d6a54c;
 }
 
 .live-refresh-btn {

@@ -1,13 +1,19 @@
 package com.nexus.player;
 
+import android.graphics.Color;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -39,6 +45,46 @@ public class MainActivity extends BridgeActivity {
             CookieManager cookieManager = CookieManager.getInstance();
             cookieManager.setAcceptCookie(true);
             cookieManager.setAcceptThirdPartyCookies(webView, true);
+
+            webView.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
+                private View customView;
+                private WebChromeClient.CustomViewCallback customViewCallback;
+
+                @Override
+                public void onShowCustomView(View view, CustomViewCallback callback) {
+                    if (this.customView != null) {
+                        onHideCustomView();
+                        return;
+                    }
+                    this.customView = view;
+                    this.customViewCallback = callback;
+                    View decorView = getWindow().getDecorView();
+                    if (decorView instanceof FrameLayout) {
+                        view.setBackgroundColor(Color.BLACK);
+                        ((FrameLayout) decorView).addView(
+                            view,
+                            new FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        );
+                    }
+                }
+
+                @Override
+                public void onHideCustomView() {
+                    if (this.customView == null) return;
+                    View decorView = getWindow().getDecorView();
+                    if (decorView instanceof FrameLayout) {
+                        ((FrameLayout) decorView).removeView(this.customView);
+                    }
+                    this.customView = null;
+                    if (this.customViewCallback != null) {
+                        this.customViewCallback.onCustomViewHidden();
+                        this.customViewCallback = null;
+                    }
+                }
+            });
 
             this.bridge.setWebViewClient(new BridgeWebViewClient(this.bridge) {
                 @Override

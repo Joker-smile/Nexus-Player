@@ -1,4 +1,3 @@
-import { ref } from 'vue';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 
@@ -11,6 +10,8 @@ export type TvAction =
   | 'BACK' 
   | 'MENU' 
   | 'PLAY_PAUSE'
+  | 'CHANNEL_UP'
+  | 'CHANNEL_DOWN'
   | 'NUM';
 
 export interface TvKeyEvent {
@@ -24,9 +25,6 @@ type TvKeyHandler = (event: TvKeyEvent) => boolean | void;
 export class TvRemoteService {
   private static handlers: TvKeyHandler[] = [];
   private static isInitialized = false;
-  private static backButtonListener: any = null;
-
-  public static isTvMode = ref(true); // 默认电视专版开启 TV 遥控模式
 
   /**
    * 是否为电视设备（Android TV / 电视盒子）。
@@ -64,7 +62,7 @@ export class TvRemoteService {
     // 拦截 Android 原生物理返回键 (仅电视/盒子遥控器走 TV 状态机；手机/平板由 handleMobileBack 统一处理，避免双重触发)
     if (Capacitor.isNativePlatform() && this.isTvDevice()) {
       try {
-        this.backButtonListener = CapApp.addListener('backButton', () => {
+        void CapApp.addListener('backButton', () => {
           this.dispatch({ action: 'BACK' });
         });
       } catch (err) {
@@ -124,7 +122,6 @@ export class TvRemoteService {
     isLivePlayback: { value: boolean };
     searchKeyword?: { value: string };
     closePlayer: () => void;
-    closeLivePlayer: () => void;
     goHome?: () => void;
     showToast: (msg: string, duration?: number) => void;
     flushHistory: () => void;
@@ -278,8 +275,16 @@ export class TvRemoteService {
         action = 'MENU';
         break;
       case 'MediaPlayPause':
+      case 'MediaPlay':
+      case 'MediaPause':
       case ' ':
         action = 'PLAY_PAUSE';
+        break;
+      case 'ChannelUp':
+        action = 'CHANNEL_UP';
+        break;
+      case 'ChannelDown':
+        action = 'CHANNEL_DOWN';
         break;
       default:
         // 数字键 0-9
@@ -293,20 +298,42 @@ export class TvRemoteService {
         break;
     }
 
-    // 物理键码补全兜底（部分电视 WebView 只给 keyCode，不给可读的 e.key）
-    if (!action) {
+    // 物理键码补全兜底（部分电视 WebView 只给 keyCode，不给可读的 e.key）。
+    // 注意：桌面键盘上 b=66、r=82、u=85，与 Android 的 OK / MENU / PLAY_PAUSE 键码冲突，
+    // 因此只有「没有可读按键名」或按键名不是单个可打印字符时才允许走键码兜底。
+    const readableKey = typeof key === 'string' ? key : '';
+    const allowKeyCodeFallback =
+      readableKey === '' ||
+      readableKey === 'Unidentified' ||
+      readableKey === 'Process' ||
+      readableKey === 'Dead' ||
+      readableKey.length > 1;
+
+    if (!action && allowKeyCodeFallback) {
       if (keyCode === 38 || keyCode === 19) action = 'UP';       // ArrowUp / KEYCODE_DPAD_UP
       else if (keyCode === 40 || keyCode === 20) action = 'DOWN'; // ArrowDown / KEYCODE_DPAD_DOWN
       else if (keyCode === 37 || keyCode === 21) action = 'LEFT'; // ArrowLeft / KEYCODE_DPAD_LEFT
       else if (keyCode === 39 || keyCode === 22) action = 'RIGHT';// ArrowRight / KEYCODE_DPAD_RIGHT
-      else if (keyCode === 13 || keyCode === 23 || keyCode === 66) action = 'OK'; // Enter / DPAD_CENTER
+      else if (keyCode === 13 || keyCode === 23 || keyCode === 66 || keyCode === 160) action = 'OK'; // Enter / DPAD_CENTER / NumpadEnter
       else if (keyCode === 4) action = 'BACK';                    // KEYCODE_BACK
       else if (keyCode === 82) action = 'MENU';                   // KEYCODE_MENU
+      else if (keyCode === 85 || keyCode === 126 || keyCode === 127) action = 'PLAY_PAUSE'; // Media Play/Pause
+      else if (keyCode === 166) action = 'CHANNEL_UP';            // KEYCODE_CHANNEL_UP
+      else if (keyCode === 167) action = 'CHANNEL_DOWN';          // KEYCODE_CHANNEL_DOWN
       else if (code === 'ArrowUp') action = 'UP';
       else if (code === 'ArrowDown') action = 'DOWN';
       else if (code === 'ArrowLeft') action = 'LEFT';
       else if (code === 'ArrowRight') action = 'RIGHT';
       else if (code === 'Enter' || code === 'NumpadEnter') action = 'OK';
+    }
+
+    // 遥控器长按会持续发送 repeat 事件：方向键保留连发（快速翻页），
+    // 但 OK / 返回 / 菜单 / 播放暂停 / 换台只认第一次，避免「按一次触发两次」。
+    const repeatableActions: TvAction[] = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
+    if (action && e.repeat && !repeatableActions.includes(action)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
     }
 
     if (action) {
@@ -322,17 +349,4 @@ export class TvRemoteService {
       }
     }
   };
-
-  /**
-   * 优雅销毁
-   */
-  public static destroy() {
-    window.removeEventListener('keydown', this.handleKeyDown, { capture: true });
-    if (this.backButtonListener) {
-      this.backButtonListener.remove();
-      this.backButtonListener = null;
-    }
-    this.handlers = [];
-    this.isInitialized = false;
-  }
 }

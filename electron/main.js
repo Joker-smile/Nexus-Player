@@ -443,13 +443,12 @@ function buildProxyUrl(rawUrl) {
   return `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(rawUrl)}&token=${proxyToken}`;
 }
 
-// 兼容旧接口（直播直链）
+// 直播直链代理（直播链路使用）
 ipcMain.handle('hdrip-proxy-url', (_event, rawUrl) => buildProxyUrl(rawUrl));
 // 通用视频流代理接口（点播 m3u8/ts 复用同一本地代理，绕开 WebView 直连 CDN 的 RESET/403）
 ipcMain.handle('stream-proxy-url', (_event, rawUrl) => buildProxyUrl(rawUrl));
 
-// 应用内更新：返回当前版本，并允许打开项目 Release 页面（私有仓库需登录态，不暴露 token）
-ipcMain.handle('app-get-version', () => app.getVersion());
+// 允许打开项目 Release 页面（私有仓库需登录态，不暴露 token）
 ipcMain.handle('open-external', (_event, url) => {
   try {
     const parsed = new URL(String(url));

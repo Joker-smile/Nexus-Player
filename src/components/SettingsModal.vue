@@ -18,7 +18,6 @@
             <div class="source-inputs">
               <input type="text" v-model="source.name" placeholder="节点名称" />
               <input type="text" v-model="source.url" placeholder="视频列表接口 (MacCMS API, 例如: https://cj.lziapi.com/api.php/provide/vod/)" />
-              <input type="text" v-model="source.parserUrl" placeholder="视频源接口 (解析/播放接口，不需要则留空)" />
             </div>
           </div>
           <button class="delete-btn" @click="removeSource(index)">删除</button>
@@ -74,7 +73,6 @@ const addSource = () => {
     id: `custom_${Date.now()}`,
     name: '新建接口',
     url: '',
-    parserUrl: '',
     isActive: true,
   });
 };

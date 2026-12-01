@@ -29,8 +29,6 @@ interface ElectronLiveStreamResult {
 }
 
 interface ElectronAPI {
-  isElectron: true;
-  platform: string;
   minimizeWindow: () => void;
   maximizeWindow: () => void;
   closeWindow: () => void;
@@ -42,7 +40,6 @@ interface ElectronAPI {
   getLiveStream: (channelId: number) => Promise<ElectronLiveStreamResult>;
   getLiveStreamProxyUrl: (url: string) => Promise<string>;
   getStreamProxyUrl: (url: string) => Promise<string>;
-  getAppVersion: () => Promise<string>;
   openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
 }
 

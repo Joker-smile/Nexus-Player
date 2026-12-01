@@ -88,11 +88,6 @@ const castTo = async (device: DlnaDevice) => {
 const close = () => {
   emit('close');
 };
-
-// Export method to expose to parent
-defineExpose({
-  refresh
-});
 </script>
 
 <style scoped>

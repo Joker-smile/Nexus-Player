@@ -2,7 +2,7 @@
 
 > **基于 Electron 45 + Vue 3 + Vite + ArtPlayer 5 + HLS.js + Capacitor 构建的高性能全平台桌面与移动端播放器。**
 
-[![Version](https://img.shields.io/badge/version-1.0.11-6366f1.svg)](README.md)
+[![Version](https://img.shields.io/badge/version-1.0.12-6366f1.svg)](README.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android-blue.svg)](README.md)
 [![Electron](https://img.shields.io/badge/Electron-45.2.2-9061f9.svg)](README.md)
 [![Vue](https://img.shields.io/badge/Vue-3.4-42b883.svg)](README.md)
@@ -23,16 +23,16 @@
 
 | Releases 产物名称 | 运行平台 | 特性说明与使用指南 |
 | :--- | :--- | :--- |
-| **`NexusPlayer-1.0.11-win-portable.exe`** | **Windows 64位** | **推荐！单文件绿色独立版**。单一 `.exe` 文件，随身 U 盘双击即开即用，纯绿色不写注册表。 |
-| **`NexusPlayer-1.0.11-arm64.dmg`** / **`mac.zip`** | **macOS (Mac)** | 苹果 Mac 原生桌面端。因为是开源免签应用，**首次打开如果提示“文件已损坏”或“无法验证开发者”，请在应用图标上按住 `Control` 键并右键选择“打开”即可，或通过终端执行 `sudo xattr -rd com.apple.quarantine /Applications/NexusPlayer.app` 解除限制**。 |
-| **`NexusPlayer-1.0.11.apk`** | **Android (安卓)** | **推荐！手机平板专用版本**。支持全局 16:9 横屏/竖屏完美自适应布局，隐藏重复元素，手感顺滑。Release 版本已启用 R8 代码压缩与资源裁剪，体积更小。 |
+| **`NexusPlayer-1.0.12-win-portable.exe`** | **Windows 64位** | **推荐！单文件绿色独立版**。单一 `.exe` 文件，随身 U 盘双击即开即用，纯绿色不写注册表。 |
+| **`NexusPlayer-1.0.12-arm64.dmg`** / **`mac.zip`** | **macOS (Mac)** | 苹果 Mac 原生桌面端。因为是开源免签应用，**首次打开如果提示“文件已损坏”或“无法验证开发者”，请在应用图标上按住 `Control` 键并右键选择“打开”即可，或通过终端执行 `sudo xattr -rd com.apple.quarantine /Applications/NexusPlayer.app` 解除限制**。 |
+| **`NexusPlayer-1.0.12.apk`** | **Android (安卓)** | **推荐！手机平板专用版本**。支持全局 16:9 横屏/竖屏完美自适应布局，隐藏重复元素，手感顺滑。Release 版本已启用 R8 代码压缩与资源裁剪，体积更小。 |
 
 ---
 
 ## 🔥 核心特色功能
 
-### 1. ⚙️ 自定义视频源与解析接口配置 (灵活扩充)
-- **自由增删节点**：支持在【⚙️ 设置】弹窗中随意添加、编辑、删除或启用/禁用第三方 CMS 采集接口及解析接口 (`parserUrl`)。
+### 1. ⚙️ 自定义视频源配置 (灵活扩充)
+- **自由增删节点**：支持在【⚙️ 设置】弹窗中随意添加、编辑、删除或启用/禁用第三方 CMS 采集接口。
 - **开箱即用内置源**：默认提供**量子专线 (💎)**、**光速专线 (✨)**、**非凡专线 (⚡)**、**360 专线 (🎬)**、**虎牙专线 (🔥)** 五个采集源，一键自由重置为默认初始化设置。
 - **数据持久化**：用户配置通过 `SettingsService` 自动保存至 LocalStorage，跨平台随心配置。
 
@@ -59,20 +59,18 @@
 - **彻底消除重音/声音叠加**：拦截 HTML5 `<video>` 默认 `src` 竞态赋值，由 `Hls.js` 独占控制 `MediaSource`；建立原子级强力销毁机制。
 - **彻底消除声音沙哑/破音**：调校 `Hls.js` 缓冲区参数（`maxBufferHole: 0.1`）、`maxAudioFramesDrift: 1`。
 
-### 7. ⚡ 1.0.5 直播多源容灾与工程质量
+### 7. 📺 电视直播工程化与多端交互
 
-#### 📺 电视直播：主备双源与来源标识
-- **多源容灾**：hd.rip 主源之外，内置 **iptv-org 港澳台** 备用源（香港 / 台湾 / 澳门按国家分列表，天然不含中国大陆频道）。
-- **自动降级**：主源握手或频道接口失败时自动切换备用源；单频道直链获取失败时按同名频道依次回退，播放不中断。
-- **来源可区分**：每个频道显示来源徽标（`hd.rip` 金色 / `香港`·`台湾`·`澳门` 青色），一眼识别主备来源。
-- **镜像容灾**：备用列表优先走 `iptv-org.github.io`，超时自动切换到 jsDelivr CDN 镜像。
-- **M3U 解析器**：仅保留可走 Hls.js 管线的 `.m3u8` / `.ts` 源，过滤 YouTube 等外链，自动清洗画质与 `[Geo-blocked]` 等噪音标注。
+#### 📺 电视直播
+- **直播收藏「⭐ 常看」**：TV 全屏与手机端都能把频道加入常看分类，收藏独立存储，不污染观看历史；旧版本误写入历史的直播记录会在读取时自动清洗。
+- **遥控器完整支持**：方向键焦点导航、OK 确认、返回语义、菜单键、数字选台与 `CHANNEL_UP/DOWN` 上下台；OK/返回等按键忽略长按连发，避免误触。
+- **hd.rip 主源**：握手与频道直链缓存、频控冷却识别、H.265 解码检测与一键切换 H.264 频道。
 
 #### 🧱 工程质量与体验
-- **App.vue 拆分**：TV 遥控交互抽离为 `useTvRemote` composable，样式外置到 `styles/app.css`，主组件从 3300+ 行降到 1300+ 行。
+- **App.vue 拆分**：TV 遥控交互抽离为 `useTvRemote` composable，样式外置到 `styles/app.css`。
 - **应用内更新入口**：设置页显示当前版本并提供「检查更新」，一键唤起系统浏览器打开最新 Release 页面。
 - **Electron 45 升级**：桌面端运行时从 Electron 29 升级到 45.2.2，获得新版 Chromium 安全修复与更好的视频解码支持。
-- **测试覆盖**：新增 M3U 解析 / 频道合并单元测试，Vitest 用例从 13 增至 21。
+- **测试覆盖**：Vitest 单元测试覆盖线路解析、故障转移、历史/收藏持久化与遥控返回语义。
 
 #### ⚡ 弱网播放与稳定性（1.0.4 延续）
 - **点播弱网优化**：点播视频流并入本地代理链路（与直播同路），绕开 WebView 直连 CDN 的连接重置与防盗链 403；代理启用 keep-alive 连接池复用分片连接。
@@ -130,6 +128,17 @@
 - **历史记录兼容**：若历史记录里保存的是已失效的 `share` 网页地址，不再直接续播，而是自动改用当前可播放的直链线路。
 - **新增两个内置源**：360 资源（单条 m3u8 直链，已实测分片 200 / CORS 正常）与虎牙资源（1080P，HTTPS 直链），老用户升级后自动追加，不覆盖已有自定义配置。
 
+### 14. ⚡ 1.0.12 秒级自动换源 + 三端交互打磨
+
+- **坏线路秒级切走（原 21 秒）**：播放列表 404 / 连接失败约 1-2 秒即切备用线路（不再原地重试后无响应地干等）；域名挂起等慢故障由两阶段看门狗兜底——播放列表 9 秒没通就切，出流后再给 12 秒弱网缓冲。等待期间播放器显示具体原因（「未能加载播放列表…」/「无法连接…」/「加载超时…」）。
+- **多源补全不再被慢源拖死**：每个采集源独立超时（后台补全 7s / 播放失败强制补全 4.5s），任一采集站挂起不影响整体切源。
+- **消除「切到好线又被切走」**：失败通知携带线路 URL，迟到的失败请求自动忽略；换片/换线/换集递增播放代次，过期的补全结果直接丢弃。
+- **续播定位更准**：历史续播优先按播放地址反查线路与剧集（补全多源后线路顺序变化不再错位）；换线后从当前秒数继续播放，不再从头开始。
+- **遥控器细节**：桌面浏览器按字母键不再误触遥控动作（b/r/u 键码冲突）；OK/返回/菜单/播放暂停/换台忽略长按连发；播放出错遮罩出现时按 OK 直接切源或刷新直链。
+- **文本与首页体验**：简介自动解码 `&nbsp;` 等 HTML 实体并去标签；首页瀑布流翻页按归一化标题去重，不再出现重复海报。
+- **直播「⭐ 常看」**：收藏频道独立存储，不再写入观看历史；观看历史双层过滤直播记录。
+- **代码清理**：移除无运行时作用的 `parserUrl` 解析接口配置、死代码与无用文件（详见 CHANGELOG）。
+
 ---
 
 ## 📦 编译与开发命令指南
@@ -163,7 +172,7 @@ pnpm run build:check
 ### 🪟 2. 桌面端打包 (Windows / macOS)
 ```bash
 # 自动清理进程并打包 Windows 独立免安装版 (.exe)
-# 产物位置: release/NexusPlayer-1.0.11-win-portable.exe
+# 产物位置: release/NexusPlayer-1.0.12-win-portable.exe
 pnpm run build:win
 
 # 打包 macOS 客户端 (.dmg / .zip) - 需要在 Mac 系统环境运行
@@ -192,8 +201,8 @@ cd android
 ./gradlew assembleRelease
 ```
 > 编译完成后，Android 安装包将生成于此路径：
-> `android/app/build/outputs/apk/debug/NexusPlayer-1.0.11.apk`
-> `android/app/build/outputs/apk/release/NexusPlayer-1.0.11.apk`
+> `android/app/build/outputs/apk/debug/NexusPlayer-1.0.12.apk`
+> `android/app/build/outputs/apk/release/NexusPlayer-1.0.12.apk`
 
 > **🔑 固定签名说明**：Release APK 使用仓库内置的固定证书 `android/keystore/nexus-release.jks`（alias: `nexus`），
 > 保证本地与 GitHub Actions 构建的包签名一致，各版本之间可直接覆盖升级。
@@ -213,7 +222,7 @@ pc_player/
 │       └── build.yml      # GitHub Actions 跨平台 (Win/Mac) 云端自动打包工作流
 ├── android/               # Capacitor 安卓原生工程目录
 │   └── app/build/outputs/apk/debug/
-│       └── NexusPlayer-1.0.11.apk  # 编译打包生成的安卓 APK 安装包
+│       └── NexusPlayer-1.0.12.apk  # 编译打包生成的安卓 APK 安装包
 ├── build/                 # 应用品牌图标资源 (icon.ico / icon.png)
 ├── capacitor.config.json  # Capacitor 安卓 APK 移动端打包配置文件
 ├── electron/              # Electron 主进程与 IPC 层 (main.js / preload.js)
@@ -226,18 +235,18 @@ pc_player/
 │   ├── composables/
 │   │   └── useTvRemote.ts # TV 遥控状态机 (全屏/焦点/数字选台/返回语义)
 │   ├── services/
-│   │   ├── settingsService.ts   # 用户自定义视频源与解析接口 LocalStorage 持久化服务
+│   │   ├── settingsService.ts   # 用户自定义视频源 LocalStorage 持久化服务
 │   │   ├── userLibraryService.ts # 追番与历史记录 LocalStorage 数据持久化服务
-│   │   ├── liveTvService.ts     # 电视直播多源服务 (hd.rip 主源 + iptv-org 港澳台备源)
+│   │   ├── liveTvService.ts     # 电视直播服务 (hd.rip 主源：握手/直链缓存/频控冷却)
+│   │   ├── tvRemoteService.ts   # 遥控按键映射与手机返回键语义
 │   │   └── videoService.ts # 跨平台数据请求 (CapacitorHttp 原生隔离) 与多源自动切线
 │   ├── styles/
 │   │   └── app.css        # 主界面样式 (腾讯视频风格深灰 + 金色主题)
 │   ├── utils/               # 纯逻辑工具函数 (标题归一化/时间格式化/线路解析/分类)
-│   │   ├── m3u.ts         # M3U 解析、港澳台备源配置与跨源频道合并
 │   │   └── __tests__/     # Vitest 单元测试
 │   └── App.vue            # 主界面 (TitleBar、导航栏、追番侧边栏按钮、手机端全屏 16:9 自适应)
 ├── CHANGELOG.md           # 版本更新日志
-├── release/               # 桌面打包产物目录 (NexusPlayer-1.0.11-win-portable.exe)
+├── release/               # 桌面打包产物目录 (NexusPlayer-1.0.12-win-portable.exe)
 ├── vitest.config.ts       # 单元测试配置
 ├── package.json           # 依赖配置与构建脚本
 └── README.md              # 本说明文档

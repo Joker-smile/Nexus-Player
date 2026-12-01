@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   countDistinctSourceGroups,
   dedupeVideos,
+  findNextPlayableLineIndex,
   findPreferredLineIndex,
   isDirectVideoUrl,
-  isWebPlayerUrl,
   mergeVideoLists,
   normalizePlayUrl,
   parsePlayLines,
@@ -25,8 +25,7 @@ describe('parsePlayLines', () => {
   it('解析多线路、多剧集与专线名称', () => {
     const lines = parsePlayLines(
       '第01集$https://cdn.a/1.m3u8#第02集$https://cdn.a/2.m3u8$$$第01集$https://cdn.b/1.m3u8',
-      'lzm3u8$$$gsm3u8',
-      'https://parser.example/?url='
+      'lzm3u8$$$gsm3u8'
     );
 
     expect(lines).toHaveLength(2);
@@ -34,7 +33,6 @@ describe('parsePlayLines', () => {
     expect(lines[1].sourceName).toBe('✨ 光速专线 01');
     expect(lines[0].episodes).toHaveLength(2);
     expect(lines[0].episodes[1]).toEqual({ name: '第02集', url: 'https://cdn.a/2.m3u8' });
-    expect(lines[0].parserUrl).toBe('https://parser.example/?url=');
   });
 
   it('同一专线重复出现时自动递增编号', () => {
@@ -72,8 +70,20 @@ describe('play url helpers', () => {
     expect(isDirectVideoUrl('https://cdn.a/1.m3u8')).toBe(true);
     expect(isDirectVideoUrl('https://cdn.a/movie.mp4?token=1')).toBe(true);
     expect(isDirectVideoUrl('https://cdn.a/share/abc')).toBe(false);
-    expect(isWebPlayerUrl('https://cdn.a/share/abc')).toBe(true);
-    expect(isWebPlayerUrl('https://cdn.a/play/abc')).toBe(true);
+  });
+
+  it('存在直链时过滤掉无法播放的网页播放页线路', () => {
+    const lines = parsePlayLines(
+      '第01集$https://cdn.a/share/abc$$$第01集$https://cdn.a/1.m3u8',
+      'lzm3u8$$$gsm3u8'
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0].episodes[0].url).toBe('https://cdn.a/1.m3u8');
+  });
+
+  it('全部都是网页播放页时保留原线路作为兜底', () => {
+    const lines = parsePlayLines('第01集$https://cdn.a/share/abc', 'lzm3u8');
+    expect(lines).toHaveLength(1);
   });
 
   it('优先选择直链线路而不是网页播放页', () => {
@@ -158,5 +168,28 @@ describe('mergeVideoLists', () => {
       [makeVideo({ title: '影片乙' })]
     );
     expect(merged).toHaveLength(2);
+  });
+});
+
+describe('findNextPlayableLineIndex', () => {
+  it('跳过网页播放页与已尝试线路，优先选择不同 URL 的可播直链', () => {
+    const lines = [
+      { sourceName: '线路0(已失败)', episodes: [{ name: '第01集', url: 'https://dead.a/1.m3u8' }] },
+      { sourceName: '线路1(网页页)', episodes: [{ name: '第01集', url: 'https://web.a/share/1' }] },
+      { sourceName: '线路2(重复坏链)', episodes: [{ name: '第01集', url: 'https://dead.a/1.m3u8' }] },
+      { sourceName: '线路3(新直链)', episodes: [{ name: '第1集', url: 'https://good.b/1.m3u8' }] },
+    ];
+
+    const tried = new Set<number>([0]);
+    const failedUrls = new Set<string>(['https://dead.a/1.m3u8']);
+
+    expect(findNextPlayableLineIndex(lines, 0, tried, '第01集', failedUrls)).toBe(3);
+
+    tried.add(3);
+    // 剩余未尝试的线路2虽是直链但 URL 已标记失败，仍可作为兜底；若都尝试完返回 -1
+    expect(findNextPlayableLineIndex(lines, 3, tried, '第01集', failedUrls)).toBe(2);
+
+    tried.add(2);
+    expect(findNextPlayableLineIndex(lines, 2, tried, '第01集', failedUrls)).toBe(-1);
   });
 });

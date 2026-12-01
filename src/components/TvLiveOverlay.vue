@@ -72,11 +72,10 @@
               </button>
             </div>
             <!-- 分类切换导航 -->
-            <div class="tv-drawer-categories" ref="catListRef">
+            <div class="tv-drawer-categories">
               <button
                 v-for="(cat, cIdx) in categories"
                 :key="cat"
-                :ref="el => { if (cIdx === focusedCatIndex && focusArea === 'cat') focusedCatEl = el }"
                 class="tv-cat-btn"
                 :class="{ 
                   active: currentCategory === cat,
@@ -90,7 +89,7 @@
           </div>
 
           <!-- 频道滚动列表 -->
-          <div class="tv-drawer-channel-list" ref="channelListRef">
+          <div class="tv-drawer-channel-list">
             <div
               v-for="(ch, idx) in filteredChannels"
               :key="ch.id"
@@ -142,7 +141,6 @@
             <button
               v-for="(item, mIdx) in menuItems"
               :key="item.id"
-              :ref="el => { if (mIdx === focusedMenuIndex) focusedMenuEl = el }"
               class="tv-menu-btn"
               :class="{ 'is-focused': focusedMenuIndex === mIdx }"
               @click="handleMenuItemClick(item.id)"
@@ -225,13 +223,10 @@ const focusedCatIndex = ref(0);
 const focusedMenuIndex = ref(0);
 
 const focusedChannelEl = ref<any>(null);
-const focusedCatEl = ref<any>(null);
-const focusedMenuEl = ref<any>(null);
-const channelListRef = ref<HTMLElement | null>(null);
 
-// 过滤后的频道列表
+// 过滤后的频道列表（'⭐ 常看' 与 '全部' 已由父组件过滤好，直接透传）
 const filteredChannels = computed(() => {
-  if (props.currentCategory === '全部') return props.channels;
+  if (props.currentCategory === '全部' || props.currentCategory === '⭐ 常看') return props.channels;
   if (props.currentCategory === '港澳台') {
     return props.channels.filter(c => c.category === '港澳台' || c.category === '台湾精选');
   }
