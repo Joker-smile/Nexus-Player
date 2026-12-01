@@ -8,7 +8,7 @@
       <!-- 点击返回首页 -->
       <div
         class="brand cursor-pointer"
-        :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'brand' }"
+        :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'brand' }"
         @click="goHome"
         title="点击返回首页"
       >
@@ -23,14 +23,14 @@
       <div class="nav-mode-tabs">
         <button 
           class="nav-tab-btn" 
-          :class="{ active: currentNavMode === 'vod', 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'nav-vod' }" 
+          :class="{ active: currentNavMode === 'vod', 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'nav-vod' }" 
           @click="switchNavMode('vod')"
         >
           🎬 影视点播
         </button>
         <button 
           class="nav-tab-btn" 
-          :class="{ active: currentNavMode === 'live', 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'nav-live' }" 
+          :class="{ active: currentNavMode === 'live', 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'nav-live' }" 
           @click="switchNavMode('live')"
         >
           📺 电视直播
@@ -42,7 +42,7 @@
       <div
         v-if="currentNavMode === 'vod'"
         class="search-box"
-        :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'search-input' }"
+        :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'search-input' }"
       >
         <span class="search-icon">🔍</span>
         <input
@@ -58,7 +58,7 @@
         <button v-if="searchKeyword" class="clear-btn" @click="clearSearch">✕</button>
         <button
           class="search-btn"
-          :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'search-btn' }"
+          :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'search-btn' }"
           @click="doSearch(1)"
           :disabled="searching"
         >
@@ -69,13 +69,13 @@
       <div class="header-actions">
         <button
           class="icon-btn"
-          :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'settings' }"
+          :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'settings' }"
           @click="showSettingsModal = true"
           title="配置视频源"
         >⚙️ <span class="btn-label">设置</span></button>
         <button
           class="icon-btn fav-btn"
-          :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'favorites' }"
+          :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'favorites' }"
           @click="openFavoritesModal"
           title="查看我的追番收藏"
         >
@@ -83,7 +83,7 @@
         </button>
         <button
           class="icon-btn history-btn"
-          :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'history' }"
+          :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'history' }"
           @click="openHistoryModal"
           title="查看观看历史记录"
         >
@@ -92,7 +92,7 @@
         <button
           v-if="currentNavMode === 'vod'"
           class="icon-btn"
-          :class="{ 'is-tv-focused': vodFocusArea === 'header' && headerFocusKey === 'latest' }"
+          :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'latest' }"
           @click="goHome"
           title="刷新全网最新更新"
         >✨ <span class="btn-label">最近更新</span></button>
@@ -121,7 +121,7 @@
       <!-- 视频播放与选集区域 (仅在影视点播激活播放时呈现) -->
       <transition name="slide">
         <section v-if="activeVideo && currentNavMode === 'vod' && !isLivePlayback" class="active-player-section glass-panel">
-          <div class="player-left" :class="{ 'is-tv-focused': vodFocusArea === 'player' }">
+          <div class="player-left" :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'player' }">
             <PlayerView
               :videoUrl="currentEpisodeUrl"
               :title="activeVideo.title"
@@ -240,7 +240,7 @@
                     :key="idx"
                     :class="{
                       active: currentLineIndex === idx,
-                      'is-tv-focused': vodFocusArea === 'line' && focusedLineIndex === idx
+                      'is-tv-focused': isTvFocusActive && vodFocusArea === 'line' && focusedLineIndex === idx
                     }"
                     @click="switchLine(idx)"
                   >
@@ -273,7 +273,7 @@
                     :key="gIdx"
                     :class="{
                       active: activeGroupIndex === gIdx,
-                      'is-tv-focused': vodFocusArea === 'group' && focusedGroupIndex === gIdx
+                      'is-tv-focused': isTvFocusActive && vodFocusArea === 'group' && focusedGroupIndex === gIdx
                     }"
                     @click="activeGroupIndex = gIdx"
                   >
@@ -288,7 +288,7 @@
                     :key="ep.url + idx"
                     :class="{
                       active: currentEpisodeUrl === ep.url,
-                      'is-tv-focused': vodFocusArea === 'episode' && focusedEpisodeIndex === idx
+                      'is-tv-focused': isTvFocusActive && vodFocusArea === 'episode' && focusedEpisodeIndex === idx
                     }"
                     :title="ep.name"
                     @click="playEpisode(ep)"
@@ -356,7 +356,6 @@
               </div>
               <div class="iptv-title-actions">
                 <span class="iptv-total-badge">{{ filteredLiveChannels.length }} 个频道</span>
-                <button class="iptv-sheet-close" @click="showMobileLiveSheet = false" title="关闭选台">✕</button>
                 <button 
                   class="iptv-refresh-btn" 
                   @click="fetchLiveChannels(true)" 
@@ -365,6 +364,7 @@
                 >
                   <span :class="{ 'spin-icon': loadingLiveChannels }">🔄</span>
                 </button>
+                <button class="iptv-sheet-close" @click="showMobileLiveSheet = false" title="关闭选台">✕</button>
               </div>
             </div>
 
@@ -392,7 +392,7 @@
                 class="iptv-cat-pill"
                 :class="{ 
                   active: selectedLiveCategory === cat,
-                  'is-tv-focused': vodFocusArea !== 'header' && liveFocusArea === 'cat' && focusedLiveCatIndex === cIdx
+                  'is-tv-focused': isTvFocusActive && vodFocusArea !== 'header' && liveFocusArea === 'cat' && focusedLiveCatIndex === cIdx
                 }"
                 @click="selectLiveCategory(cat, cIdx)"
               >
@@ -423,7 +423,7 @@
               :class="{
                 'is-active': currentLiveChannel?.id === ch.id,
                 'is-switching': switchingChannelId === ch.id,
-                'is-tv-focused': vodFocusArea !== 'header' && liveFocusArea === 'channel' && focusedLiveChannelIndex === idx
+                'is-tv-focused': isTvFocusActive && vodFocusArea !== 'header' && liveFocusArea === 'channel' && focusedLiveChannelIndex === idx
               }"
               @click="selectLiveChannelFromList(ch, idx)"
             >
@@ -681,7 +681,7 @@
               class="vod-cat-pill"
               :class="{
                 active: selectedVodCategory === cat,
-                'is-tv-focused': vodFocusArea === 'vod-cat' && selectedVodCategory === cat
+                'is-tv-focused': isTvFocusActive && vodFocusArea === 'vod-cat' && selectedVodCategory === cat
               }"
               @click="selectedVodCategory = cat"
             >
@@ -725,7 +725,7 @@
             v-for="(item, vIdx) in displayedVideoList"
             :key="item.id"
             class="video-card glass-panel"
-            :class="{ 'is-tv-focused': currentNavMode === 'vod' && !activeVideo && vodFocusArea === 'grid' && focusedVodIndex === vIdx }"
+            :class="{ 'is-tv-focused': isTvFocusActive && currentNavMode === 'vod' && !activeVideo && vodFocusArea === 'grid' && focusedVodIndex === vIdx }"
             @click="selectVideo(item)"
           >
             <div class="cover-wrapper">
@@ -2039,6 +2039,7 @@ let unregisterTvRemote: (() => void) | null = null;
 
 // ===== TV 遥控交互（抽离至 useTvRemote composable）=====
 const {
+  isTvFocusActive,
   isLiveFullscreen,
   liveFocusArea,
   focusedLiveChannelIndex,

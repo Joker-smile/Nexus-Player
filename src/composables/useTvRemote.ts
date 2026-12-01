@@ -48,6 +48,7 @@ export interface TvRemoteContext {
 
 export function useTvRemote(ctx: TvRemoteContext) {
   // TV 全屏与焦点管理状态
+  const isTvFocusActive = ref(TvRemoteService.isTvDevice());
   const isLiveFullscreen = ref(false);
   const liveFocusArea = ref<'channel' | 'cat'>('channel');
   const focusedLiveChannelIndex = ref(0);
@@ -134,6 +135,7 @@ export function useTvRemote(ctx: TvRemoteContext) {
     } else {
       idx--;
     }
+    focusedLiveChannelIndex.value = idx;
     ctx.playLiveChannel(list[idx]);
   };
 
@@ -146,6 +148,7 @@ export function useTvRemote(ctx: TvRemoteContext) {
     } else {
       idx++;
     }
+    focusedLiveChannelIndex.value = idx;
     ctx.playLiveChannel(list[idx]);
   };
 
@@ -153,6 +156,7 @@ export function useTvRemote(ctx: TvRemoteContext) {
     ctx.selectedLiveCategory.value = cat;
     nextTick(() => {
       if (ctx.filteredLiveChannels.value.length > 0) {
+        focusedLiveChannelIndex.value = 0;
         ctx.playLiveChannel(ctx.filteredLiveChannels.value[0]);
       }
     });
@@ -467,7 +471,19 @@ export function useTvRemote(ctx: TvRemoteContext) {
 
   /** 注册遥控按键监听，返回注销函数 */
   const setupTvRemoteKeys = (): (() => void) => {
-    return TvRemoteService.onKey((e: TvKeyEvent) => {
+    const onPointerDown = () => {
+      if (!TvRemoteService.isTvDevice()) {
+        isTvFocusActive.value = false;
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    }
+
+    const unregisterKey = TvRemoteService.onKey((e: TvKeyEvent) => {
+      if (['UP', 'DOWN', 'LEFT', 'RIGHT', 'OK', 'MENU'].includes(e.action)) {
+        isTvFocusActive.value = true;
+      }
       // 0. 弹窗打开时：方向键在弹窗内移动焦点，OK 触发点击，返回关闭。
       //    所有按键都在这里消费，避免遥控操作穿透到播放器（画面乱跳 / 误调音量）。
       if (hasVisibleModal()) {
@@ -1019,10 +1035,18 @@ export function useTvRemote(ctx: TvRemoteContext) {
 
       return false;
     });
+
+    return () => {
+      unregisterKey();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pointerdown', onPointerDown);
+      }
+    };
   };
 
   return {
     // 状态
+    isTvFocusActive,
     isLiveFullscreen,
     liveFocusArea,
     focusedLiveChannelIndex,
