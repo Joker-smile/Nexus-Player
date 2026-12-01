@@ -274,25 +274,39 @@ const markPlaybackStarted = () => {
   stallRecoverCount = 0;
 };
 
-// 起播看门狗：manifest 阶段 9s，出流阶段 12s；直播沿用 12s。
+/** 视频元素当前是否真的在正常出画面/声音（某些 WebView 可能丢事件，以此兜底） */
+const isVideoActuallyPlaying = (): boolean => {
+  const v = instance?.video as HTMLVideoElement | undefined;
+  return Boolean(v && !v.paused && v.currentTime > 0 && v.readyState >= 2);
+};
+
+// 起播看门狗：manifest 阶段 9s，出流阶段 12s；直播 12s 起、每次重连后放宽到 16s。
 // 只有真正进入可播放状态（playing / 已缓冲足够数据）才算成功，避免
 // MANIFEST_PARSED、FRAG_LOADED 这类「元数据到了但画面没起来」过早清掉超时。
 const armStartupWatchdog = () => {
   clearStartupWatchdog();
   if (startupStage === 'ready') return;
   const stageAtArm = startupStage;
-  const delay = props.isLive ? 12000 : stageAtArm === 'manifest' ? 9000 : 12000;
+  const delay = props.isLive
+    ? (liveRetryCount.value > 0 ? 16000 : 12000)
+    : stageAtArm === 'manifest' ? 9000 : 12000;
 
   timeoutTimer = setTimeout(() => {
     timeoutTimer = null;
     if (startupStage !== stageAtArm) return; // 阶段已推进，交给新的看门狗
+    // 防御：实际正在播放就绝不报错/切线（事件丢失的场景）
+    if (isVideoActuallyPlaying()) {
+      markPlaybackStarted();
+      return;
+    }
     if (props.isLive) {
       if (liveRetryCount.value < 2) {
         liveRetryCount.value++;
         errorMessage.value = `直播流网络响应较慢 (正在重连 ${liveRetryCount.value}/2)...`;
-        setTimeout(() => {
-          emit('refreshLiveStream');
-        }, 1500);
+        emit('refreshLiveStream');
+        // 刷新后继续观察：若仍未起播则升级重连（不再无限循环——
+        // 次数达到上限后显示最终提示并停下，等待用户手动刷新或换台）
+        armStartupWatchdog();
       } else {
         errorMessage.value = '直播流响应超时，请点击下方「刷新直链」或切换其他频道。';
       }
@@ -662,12 +676,15 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
             if (liveRetryCount.value < 2) {
               liveRetryCount.value++;
               console.warn(`HLS 网络连接异常，第 ${liveRetryCount.value}/2 次重连:`, data.details);
-              errorMessage.value = `直播流连接不稳定 (正在重连 ${liveRetryCount.value}/2)...`;
+              // 画面/声音实际在播时静默恢复，不再弹「连接不稳定」打断观看
+              if (!isVideoActuallyPlaying()) {
+                errorMessage.value = `直播流连接不稳定 (正在重连 ${liveRetryCount.value}/2)...`;
+              }
               if (timeoutTimer) clearTimeout(timeoutTimer);
               setTimeout(() => {
                 hlsInstance?.startLoad();
               }, 1200);
-            } else {
+            } else if (!isVideoActuallyPlaying()) {
               console.warn('HLS 网络致命异常，停止重试:', data.details);
               errorMessage.value = LiveTvService.isHdripThrottled()
                 ? 'hd.rip 直播源限流冷却中，请稍后重试或切换其他频道。'
@@ -695,12 +712,15 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
           if (props.isLive) {
             if (liveRetryCount.value < 2) {
               liveRetryCount.value++;
-              errorMessage.value = `直播直链加载异常 (正在重连 ${liveRetryCount.value}/2)...`;
+              // 实际在播时静默刷新直链，不弹遮罩打断观看
+              if (!isVideoActuallyPlaying()) {
+                errorMessage.value = `直播直链加载异常 (正在重连 ${liveRetryCount.value}/2)...`;
+              }
               if (timeoutTimer) clearTimeout(timeoutTimer);
               setTimeout(() => {
                 emit('refreshLiveStream');
               }, 1500);
-            } else {
+            } else if (!isVideoActuallyPlaying()) {
               errorMessage.value = '直播源连接中断，请点击下方按钮重新获取直链或切换其他频道。';
               if (timeoutTimer) clearTimeout(timeoutTimer);
             }
@@ -857,9 +877,12 @@ const initPlayer = (url: string) => {
       if (props.isLive) {
         if (liveRetryCount.value < 2) {
           liveRetryCount.value++;
-          errorMessage.value = `直播源加载失败 (正在重连 ${liveRetryCount.value}/2)...`;
+          // 实际在播时静默刷新直链，不弹遮罩打断观看
+          if (!isVideoActuallyPlaying()) {
+            errorMessage.value = `直播源加载失败 (正在重连 ${liveRetryCount.value}/2)...`;
+          }
           setTimeout(() => emit('refreshLiveStream'), 1200);
-        } else {
+        } else if (!isVideoActuallyPlaying()) {
           errorMessage.value = '直播源连接中断，请点击下方按钮重新获取直链或切换其他频道。';
         }
       } else {

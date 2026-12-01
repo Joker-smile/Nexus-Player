@@ -1366,14 +1366,22 @@ const switchToH264Channel = () => {
 };
 
 // 自动或手动强制刷新频道直链
+let lastLiveRefreshAt = 0;
 const handleRefreshLiveStream = async () => {
   if (!currentLiveChannel.value) return;
+  // 3 秒冷却：避免看门狗自动重连与手动刷新叠在一起连续触发
+  if (Date.now() - lastLiveRefreshAt < 3000) return;
+  lastLiveRefreshAt = Date.now();
   console.log('[Live] 触发强制刷新频道直链:', currentLiveChannel.value.name);
   showToast(`正在刷新 [${currentLiveChannel.value.name}] 直链...`, 2000);
   try {
     const freshUrl = await LiveTvService.refreshStreamUrl(currentLiveChannel.value.id);
     currentEpisodeUrl.value = freshUrl;
-    liveStreamVersion.value++;
+    // 注意：这里不再自增 liveStreamVersion。
+    // 旧实现强制重挂载播放器组件，会把 liveRetryCount 重置为 0，
+    // 导致「重连 1/2 → 刷新 → 重挂载 → 又 1/2」无限循环；
+    // 现在只换 URL，由 videoUrl 监听器原地重建播放管线，重连计数得以跨刷新累计，
+    // 两次失败后正常停止并给出最终提示。
     if (activeVideo.value && activeVideo.value.lines[0]?.episodes[0]) {
       activeVideo.value.lines[0].episodes[0].url = freshUrl;
     }
