@@ -429,6 +429,23 @@ class DownloadCacheServiceCore {
     if (this.nativeCache) {
       this.bindNativeListener();
       await this.syncFromNative();
+      // 自动续传：原生注册表里「等待中」的任务重新入队（服务启动后继续下载）
+      for (const m of Object.values(this.metas.value)) {
+        if (m.status !== 'queued') continue;
+        void this.nativeCache.enqueue({
+          key: m.key,
+          url: m.key,
+          videoId: m.videoId,
+          title: m.videoTitle,
+          episode: m.episodeName,
+          line: m.lineName,
+          kind: m.kind,
+        })
+          .then(() => {
+            if (m.downloadedBytes === 0 && m.downloadedSegments === 0) this.armNativeWatchdog(m);
+          })
+          .catch(() => { /* 服务不可用时保持等待中，下次入队重试 */ });
+      }
       return;
     }
     const metas = await this.loadAllMetas();
@@ -588,6 +605,7 @@ class DownloadCacheServiceCore {
       this.queue.push(key);
     }
     void this.pumpQueue();
+    this.armIdbWatchdog(meta);
     return meta;
   }
 
@@ -611,7 +629,7 @@ class DownloadCacheServiceCore {
     const meta = this.metas.value[key];
     if (this.nativeMode) {
       void this.nativeCache.cancel({ key }).catch(() => {});
-      if (meta && meta.status === 'downloading') {
+      if (meta && (meta.status === 'downloading' || meta.status === 'queued')) {
         meta.status = 'paused';
         meta.updatedAt = formatNow();
         this.emitMeta(meta, true);
@@ -621,7 +639,10 @@ class DownloadCacheServiceCore {
     this.queue = this.queue.filter(k => k !== key);
     const aborter = this.aborters.get(key);
     if (aborter) aborter.abort();
-    if (meta && meta.status === 'downloading') {
+    // 关键：从中止器映射中移除，否则「继续」时会复用已中止的控制器，
+    // 所有请求瞬间失败，表现为永远停在暂停/失败
+    this.aborters.delete(key);
+    if (meta && (meta.status === 'downloading' || meta.status === 'queued')) {
       meta.status = 'paused';
       meta.updatedAt = formatNow();
       this.emitMeta(meta, true);
@@ -673,6 +694,29 @@ class DownloadCacheServiceCore {
       this.queue.push(key);
     }
     void this.pumpQueue();
+    this.armIdbWatchdog(meta);
+  }
+
+  /**
+   * 网页下载看门狗：恢复/入队后 10 秒仍无任何字节落地 → 把真实原因暴露为错误，
+   * 不再无声停留（常见原因：网络不可达、CDN 拒绝、存储配额、页面被系统冻结）。
+   */
+  private armIdbWatchdog(meta: CachedEpisodeMeta): void {
+    setTimeout(() => {
+      const m = this.metas.value[meta.key];
+      if (!m) return;
+      if (
+        (m.status === 'downloading' || m.status === 'queued') &&
+        m.downloadedSegments === 0 &&
+        m.downloadedBytes === 0
+      ) {
+        m.status = 'error';
+        m.error = `下载未能开始（${m.error || '网络不可达或存储不可用'}），请检查网络后点「重试」`;
+        m.updatedAt = formatNow();
+        this.emitMeta(m, true);
+        void this.persistMeta(m);
+      }
+    }, 10000);
   }
 
   public async removeEpisode(rawEpisodeUrl: string): Promise<void> {
@@ -839,7 +883,8 @@ class DownloadCacheServiceCore {
 
   private activeAborter(key: string): AbortController {
     let a = this.aborters.get(key);
-    if (!a) {
+    // 已中止的控制器不能复用（signal.aborted=true 会让所有请求立即失败）
+    if (!a || a.signal.aborted) {
       a = new AbortController();
       this.aborters.set(key, a);
     }

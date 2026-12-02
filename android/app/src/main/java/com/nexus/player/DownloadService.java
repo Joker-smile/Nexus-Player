@@ -165,9 +165,11 @@ public class DownloadService extends Service {
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject t = arr.optJSONObject(i);
                     if (t == null) continue;
-                    // 上次中断的 downloading 标记为 paused，等待用户续传
+                    // 上次中断的 downloading 改为「等待中」，服务启动后自动续传
+                    // （不能改成 paused：服务每次被 enqueue 拉起都会走 onCreate，
+                    //  刚入队的 downloading 会被误判为「上次中断」而立刻暂停）
                     if ("downloading".equals(t.optString("status"))) {
-                        t.put("status", "paused");
+                        t.put("status", "queued");
                     }
                     registry.put(t);
                 }
