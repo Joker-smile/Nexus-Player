@@ -31,6 +31,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 视频缓存前台服务：
@@ -149,35 +150,59 @@ public class DownloadService extends Service {
         return null;
     }
 
+    private static volatile boolean registryLoaded = false;
+
+    /**
+     * 懒加载注册表：服务未运行时（例如刚启动 App 打开缓存列表），
+     * 静态 registry 是空的，必须先读磁盘，否则已缓存列表会「消失」。
+     * 调用方需持有 REG_LOCK。
+     */
+    private static void ensureLoadedLocked(Context ctx) {
+        if (registryLoaded) return;
+        registryLoaded = true;
+        try {
+            File f = registryFile(ctx);
+            if (!f.exists()) return;
+            StringBuilder sb = new StringBuilder();
+            try (FileInputStream fis = new FileInputStream(f)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = fis.read(buf)) > 0) sb.append(new String(buf, 0, n, StandardCharsets.UTF_8));
+            }
+            JSONArray arr = new JSONArray(sb.toString());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject t = arr.optJSONObject(i);
+                if (t == null) continue;
+                // 上次中断的 downloading 改为「等待中」，服务启动后自动续传
+                // （不能改成 paused：服务每次被 enqueue 拉起都会走 onCreate，
+                //  刚入队的 downloading 会被误判为「上次中断」而立刻暂停）
+                if ("downloading".equals(t.optString("status"))) {
+                    t.put("status", "queued");
+                }
+                // 旧版本 HLS 任务没有记录字节数，升级后按缓存目录实际大小补齐
+                if (t.optLong("downloadedBytes", 0L) <= 0L) {
+                    long size = dirSize(new File(cacheRoot(ctx), hashKey(t.optString("key"))));
+                    if (size > 0L) t.put("downloadedBytes", size);
+                }
+                registry.put(t);
+            }
+        } catch (Exception e) {
+            android.util.Log.w(TAG, "loadRegistry failed", e);
+        }
+    }
+
+    /** 供插件在服务未启动时读取注册表（缓存列表/本地播放地址） */
+    public static void ensureLoaded(Context ctx) {
+        synchronized (REG_LOCK) {
+            ensureLoadedLocked(ctx);
+        }
+    }
+
     private void loadRegistry() {
         synchronized (REG_LOCK) {
-            registry.length();
-            try {
-                File f = registryFile(this);
-                if (!f.exists()) return;
-                StringBuilder sb = new StringBuilder();
-                try (FileInputStream fis = new FileInputStream(f)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = fis.read(buf)) > 0) sb.append(new String(buf, 0, n, StandardCharsets.UTF_8));
-                }
-                JSONArray arr = new JSONArray(sb.toString());
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject t = arr.optJSONObject(i);
-                    if (t == null) continue;
-                    // 上次中断的 downloading 改为「等待中」，服务启动后自动续传
-                    // （不能改成 paused：服务每次被 enqueue 拉起都会走 onCreate，
-                    //  刚入队的 downloading 会被误判为「上次中断」而立刻暂停）
-                    if ("downloading".equals(t.optString("status"))) {
-                        t.put("status", "queued");
-                    }
-                    registry.put(t);
-                }
-                saveRegistryLocked(this);
-                CachePlugin.emitProgressSnapshot();
-            } catch (Exception e) {
-                android.util.Log.w(TAG, "loadRegistry failed", e);
-            }
+            ensureLoadedLocked(this);
+            saveRegistryLocked(this);
+            CachePlugin.emitProgressSnapshot();
         }
     }
 
@@ -203,6 +228,7 @@ public class DownloadService extends Service {
     public static void enqueue(Context ctx, JSONObject task) {
         try {
             synchronized (REG_LOCK) {
+                ensureLoadedLocked(ctx);
                 String key = task.optString("key");
                 JSONObject existing = findTask(key);
                 if (existing != null) {
@@ -246,6 +272,7 @@ public class DownloadService extends Service {
     public static void cancel(Context ctx, String key) {
         try {
             synchronized (REG_LOCK) {
+                ensureLoadedLocked(ctx);
                 JSONObject t = findTask(key);
                 if (t != null) {
                     String s = t.optString("status");
@@ -263,6 +290,7 @@ public class DownloadService extends Service {
 
     public static void remove(Context ctx, String key) {
         synchronized (REG_LOCK) {
+            ensureLoadedLocked(ctx);
             for (int i = 0; i < registry.length(); i++) {
                 JSONObject t = registry.optJSONObject(i);
                 if (t != null && key.equals(t.optString("key"))) {
@@ -278,6 +306,7 @@ public class DownloadService extends Service {
 
     public static void clearAll(Context ctx) {
         synchronized (REG_LOCK) {
+            ensureLoadedLocked(ctx);
             while (registry.length() > 0) registry.remove(0);
             saveRegistryLocked(ctx);
         }
@@ -306,6 +335,20 @@ public class DownloadService extends Service {
             }
         }
         dir.delete();
+    }
+
+    /** 目录内所有文件字节数（用于 HLS 缓存体积统计） */
+    private static long dirSize(File dir) {
+        if (dir == null || !dir.exists()) return 0L;
+        long sum = 0L;
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f.isDirectory()) sum += dirSize(f);
+                else if (f.isFile()) sum += f.length();
+            }
+        }
+        return sum;
     }
 
     /* ---------------- 下载线程 ---------------- */
@@ -470,9 +513,13 @@ public class DownloadService extends Service {
         AtomicInteger doneCount = new AtomicInteger(done0);
         AtomicBoolean aborted = new AtomicBoolean(false);
         int total = segments.size();
+        // HLS 没有天然的字节总数：用目录已有大小 + 每个新分片文件大小累计
+        long baseBytes = dirSize(dir);
+        AtomicLong bytesDone = new AtomicLong(baseBytes);
         synchronized (REG_LOCK) {
             task.put("segmentCount", total);
             task.put("downloadedSegments", doneCount.get());
+            task.put("downloadedBytes", baseBytes);
             saveRegistryLocked(ctx);
         }
 
@@ -498,9 +545,11 @@ public class DownloadService extends Service {
                             throw new Exception("rename failed");
                         }
                         int now = doneCount.incrementAndGet();
+                        bytesDone.addAndGet(f.length());
                         if (now % 3 == 0 || now == total) {
                             synchronized (REG_LOCK) {
                                 task.put("downloadedSegments", now);
+                                task.put("downloadedBytes", bytesDone.get());
                                 task.put("progress", total > 0 ? Math.min(1d, (double) now / total) : 1d);
                                 saveRegistryLocked(ctx);
                             }
@@ -515,8 +564,10 @@ public class DownloadService extends Service {
                             httpGetToFile(segments.get(idx), tmp, aborted);
                             if (!tmp.renameTo(f)) throw new Exception("rename failed");
                             int now = doneCount.incrementAndGet();
+                            bytesDone.addAndGet(f.length());
                             synchronized (REG_LOCK) {
                                 task.put("downloadedSegments", now);
+                                task.put("downloadedBytes", bytesDone.get());
                             }
                         } catch (Exception e2) {
                             failure[0] = new Exception("分片下载失败: " + segments.get(idx));
@@ -558,6 +609,7 @@ public class DownloadService extends Service {
 
         synchronized (REG_LOCK) {
             task.put("downloadedSegments", total);
+            task.put("downloadedBytes", dirSize(dir));
             task.put("progress", 1d);
             task.put("status", "done");
             saveRegistryLocked(ctx);

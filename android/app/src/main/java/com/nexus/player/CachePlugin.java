@@ -88,6 +88,8 @@ public class CachePlugin extends Plugin {
     public void list(PluginCall call) {
         JSArray arr = new JSArray();
         try {
+            // 服务未运行时静态注册表为空，先从磁盘懒加载，避免缓存列表「消失」
+            DownloadService.ensureLoaded(getContext());
             org.json.JSONArray snapshot = DownloadService.snapshot();
             for (int i = 0; i < snapshot.length(); i++) {
                 JSONObject t = snapshot.optJSONObject(i);
@@ -111,6 +113,7 @@ public class CachePlugin extends Plugin {
             call.reject("key required");
             return;
         }
+        DownloadService.ensureLoaded(getContext());
         JSONObject task = findTask(key);
         if (task == null || !"done".equals(task.optString("status"))) {
             call.reject("not cached");
