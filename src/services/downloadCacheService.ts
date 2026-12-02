@@ -231,10 +231,13 @@ class DownloadCacheServiceCore {
   private lastEmitAt = 0;
   private inited = false;
   private nativeListenerBound = false;
+  /** 原生后台服务调用失败时，本次会话降级为网页下载（前台） */
+  private nativeFallback = false;
 
   /* ---------------- 原生桥（安卓后台下载） ---------------- */
 
   private get nativeCache(): any | null {
+    if (this.nativeFallback) return null;
     if (Capacitor.getPlatform() !== 'android') return null;
     return (Capacitor as any).Plugins?.CachePlugin ?? null;
   }
@@ -554,11 +557,20 @@ class DownloadCacheServiceCore {
         episode: meta.episodeName,
         line: meta.lineName,
         kind: meta.kind,
-      }).catch((e: any) => {
-        meta.status = 'error';
-        meta.error = String(e?.message || e);
-        this.emitMeta(meta, true);
-      });
+      })
+        .then(() => this.armNativeWatchdog(meta))
+        .catch((e: any) => {
+          // 原生后台服务不可用（插件缺失/服务启动失败）：降级为网页前台下载
+          console.warn('[DownloadCache] 原生后台服务不可用，降级为网页下载:', e);
+          this.nativeFallback = true;
+          meta.status = 'downloading';
+          this.emitMeta(meta, true);
+          void this.persistMeta(meta);
+          if (!this.queue.includes(key) && this.activeKey !== key) {
+            this.queue.push(key);
+          }
+          void this.pumpQueue();
+        });
       return meta;
     }
 
@@ -629,11 +641,18 @@ class DownloadCacheServiceCore {
         episode: meta.episodeName,
         line: meta.lineName,
         kind: meta.kind,
-      }).catch(() => {});
-      meta.status = busy ? 'queued' : 'downloading';
-      meta.error = '';
-      meta.updatedAt = formatNow();
-      this.emitMeta(meta, true);
+      })
+        .then(() => this.armNativeWatchdog(meta))
+        .catch(() => {
+          this.nativeFallback = true;
+          meta.status = 'downloading';
+          this.emitMeta(meta, true);
+          void this.persistMeta(meta);
+          if (!this.queue.includes(key) && this.activeKey !== key) {
+            this.queue.push(key);
+          }
+          void this.pumpQueue();
+        });
       return;
     }
     meta.status = busy ? 'queued' : 'downloading';
@@ -816,6 +835,28 @@ class DownloadCacheServiceCore {
       this.aborters.set(key, a);
     }
     return a;
+  }
+
+  /**
+   * 原生下载看门狗：入队后 12 秒仍无任何字节落地 → 判定后台服务未生效，
+   * 标记为可重试的错误（常见原因：通知/后台权限被关、厂商省电杀服务）。
+   */
+  private armNativeWatchdog(meta: CachedEpisodeMeta): void {
+    setTimeout(() => {
+      const m = this.metas.value[meta.key];
+      if (!m) return;
+      if (
+        (m.status === 'downloading' || m.status === 'queued') &&
+        m.downloadedSegments === 0 &&
+        m.downloadedBytes === 0
+      ) {
+        m.status = 'error';
+        m.error = '后台下载服务未响应，请检查通知/后台权限后点「重试」';
+        m.updatedAt = formatNow();
+        this.emitMeta(m, true);
+        void this.persistMeta(m);
+      }
+    }, 12000);
   }
 
   private async pumpQueue(): Promise<void> {

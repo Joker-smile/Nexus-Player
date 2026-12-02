@@ -158,7 +158,8 @@
               @click="$emit('toggleFavorite', currentChannel.id)"
               :title="isFavorite(currentChannel.id) ? '移出常看收藏' : '加入常看收藏'"
             >
-              {{ isFavorite(currentChannel.id) ? '★ 已收藏' : '☆ 收藏' }}
+              {{ isFavorite(currentChannel.id) ? '★' : '☆' }}
+              <span class="hud-btn-text">收藏</span>
             </button>
             <button
               v-if="currentChannel"
@@ -683,6 +684,8 @@ onBeforeUnmount(() => {
 .live-immersion-page {
   position: relative;
   width: 100%;
+  /* 旧 WebView 不支持 dvh 时回退 100vh，避免高度链塌陷成黑屏有声没影 */
+  height: 100vh;
   height: 100dvh;
   min-height: 360px;
   background: #000;
@@ -807,6 +810,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: 8px;
   gap: 12px;
   pointer-events: none;
 }
@@ -814,7 +819,7 @@ onBeforeUnmount(() => {
 .live-hud-top-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   flex: 1;
   pointer-events: auto;
@@ -1454,7 +1459,28 @@ onBeforeUnmount(() => {
 /* 手机窄屏 HUD 紧凑化 */
 @media (max-width: 680px) {
   .live-hud-top {
-    padding: max(10px, env(safe-area-inset-top, 10px)) 12px 18px;
+    padding: max(10px, env(safe-area-inset-top, 10px)) 12px 14px;
+  }
+
+  .live-hud-btn {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+
+  .live-hud-back-btn {
+    padding: 0 10px;
+  }
+
+  .live-hud-name {
+    max-width: 32vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .live-hud-channel-badge {
+    gap: 6px;
   }
 
   .hud-btn-text,
