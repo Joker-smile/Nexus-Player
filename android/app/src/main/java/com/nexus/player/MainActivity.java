@@ -42,6 +42,9 @@ public class MainActivity extends BridgeActivity {
             settings.setAllowContentAccess(true);
             settings.setDomStorageEnabled(true);
             settings.setMediaPlaybackRequiresUserGesture(false);
+            settings.setTextZoom(100);
+            settings.setUseWideViewPort(true);
+            settings.setLoadWithOverviewMode(true);
 
             CookieManager cookieManager = CookieManager.getInstance();
             cookieManager.setAcceptCookie(true);

@@ -1458,9 +1458,5 @@ onBeforeUnmount(() => {
   .live-drawer-cats {
     width: 92px;
   }
-
-  .live-hud-name {
-    font-size: 13.5px;
-  }
 }
 </style>

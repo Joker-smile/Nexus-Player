@@ -1,17 +1,17 @@
 :root {
-  --bg-primary: #141414;
-  --bg-secondary: #1a1b1d;
-  --bg-card: rgba(28, 28, 30, 0.82);
-  --accent-primary: #c8933c;
-  --accent-gradient: linear-gradient(135deg, #d6a54c 0%, #c8933c 100%);
-  --text-main: #ffffff;
-  --text-muted: #9aa0a8;
+  --bg-primary: #0f1014;
+  --bg-secondary: #17191f;
+  --bg-card: rgba(24, 26, 32, 0.88);
+  --accent-primary: #d8a243;
+  --accent-gradient: linear-gradient(135deg, #f3ce7a 0%, #d49b3c 100%);
+  --text-main: #f5f6f8;
+  --text-muted: #98a0ac;
   --border-color: rgba(255, 255, 255, 0.08);
   --radius-sm: 8px;
-  --radius-md: 14px;
-  --radius-lg: 20px;
-  --shadow-main: 0 10px 30px -5px rgba(0, 0, 0, 0.5);
-  --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --shadow-main: 0 10px 30px -5px rgba(0, 0, 0, 0.55);
+  --font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   color-scheme: dark;
 }
 
@@ -19,15 +19,26 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html {
+  font-size: 14px;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  touch-action: manipulation;
 }
 
 body {
   font-family: var(--font-family);
+  font-size: 14px;
+  line-height: 1.45;
   background-color: var(--bg-primary);
   color: var(--text-main);
   overflow-x: hidden;
   user-select: none;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 /* 滚动条高质感美化 */
@@ -41,7 +52,7 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.16);
   border-radius: 3px;
 }
 
@@ -57,14 +68,19 @@ input, button {
 
 button {
   cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  touch-action: manipulation;
+  transition: transform 0.14s cubic-bezier(0.4, 0, 0.2, 1), background 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 /* Glassmorphism 卡片基础样式 */
 .glass-panel {
   background: var(--bg-card);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
 }
