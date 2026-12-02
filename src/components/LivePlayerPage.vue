@@ -99,13 +99,6 @@
         </div>
       </div>
 
-      <!-- 手机上下滑手势换台轻提示 -->
-      <transition name="hud-fade">
-        <div v-if="swipeHint" class="live-swipe-pill glass-panel">
-          {{ swipeHint }}
-        </div>
-      </transition>
-
       <!-- 悬浮顶部 HUD（点击屏幕 / 鼠标移动呼出，4 秒无操作自动隐去） -->
       <transition name="hud-fade">
         <header
@@ -352,7 +345,7 @@
           </div>
 
           <div class="live-drawer-footer">
-            <span>手机端在画面上滑动可上下换台 · 点击空白处收起</span>
+            <span>点击频道即可切换 · 点击空白处收起列表</span>
           </div>
         </aside>
       </div>
@@ -571,21 +564,10 @@ const handleStageClick = (e: MouseEvent) => {
   }
 };
 
-// 手机端触屏手势：单击切换 HUD、上下滑动快速换台
+// 手机端触屏手势：轻点切换 HUD 显隐（上下台功能已移除，换台统一走频道列表）
 let touchStartX = 0;
 let touchStartY = 0;
 let touchStartedOnControl = false;
-const swipeHint = ref('');
-let swipeHintTimer: ReturnType<typeof setTimeout> | null = null;
-
-const triggerSwipeHint = (text: string) => {
-  swipeHint.value = text;
-  if (swipeHintTimer) clearTimeout(swipeHintTimer);
-  swipeHintTimer = setTimeout(() => {
-    swipeHint.value = '';
-    swipeHintTimer = null;
-  }, 1300);
-};
 
 const handleTouchStart = (e: TouchEvent) => {
   touchStartedOnControl = isInteractiveTarget(e.target);
@@ -597,10 +579,8 @@ const handleTouchStart = (e: TouchEvent) => {
 const handleTouchEnd = (e: TouchEvent) => {
   lastTouchEndAt = Date.now();
   if (touchStartedOnControl || effectiveDrawerOpen.value || e.changedTouches.length !== 1) return;
-  const dx = e.changedTouches[0].clientX - touchStartX;
-  const dy = e.changedTouches[0].clientY - touchStartY;
-  const absX = Math.abs(dx);
-  const absY = Math.abs(dy);
+  const absX = Math.abs(e.changedTouches[0].clientX - touchStartX);
+  const absY = Math.abs(e.changedTouches[0].clientY - touchStartY);
 
   // 轻点切换 HUD
   if (absX < 14 && absY < 14) {
@@ -610,19 +590,6 @@ const handleTouchEnd = (e: TouchEvent) => {
     } else {
       revealHud();
     }
-    return;
-  }
-
-  // 垂直滑动换台（避开顶部系统手势区与横向音量/亮度误触）
-  if (absY > 56 && absY > absX * 1.3) {
-    if (dy < 0) {
-      emit('nextChannel');
-      triggerSwipeHint('▲ 下一台');
-    } else {
-      emit('prevChannel');
-      triggerSwipeHint('▼ 上一台');
-    }
-    revealHud();
   }
 };
 
@@ -673,10 +640,6 @@ onBeforeUnmount(() => {
     unregisterRemoteHudWake = null;
   }
   clearHudTimer();
-  if (swipeHintTimer) {
-    clearTimeout(swipeHintTimer);
-    swipeHintTimer = null;
-  }
 });
 </script>
 
@@ -965,6 +928,7 @@ onBeforeUnmount(() => {
 }
 
 .live-drawer-trigger-btn {
+  pointer-events: auto;
   height: 36px;
   padding: 0 14px;
   border-radius: 999px;
@@ -1023,22 +987,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* 滑屏换台轻提示 */
-.live-swipe-pill {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 80;
-  padding: 10px 20px;
-  border-radius: 999px;
-  background: rgba(14, 15, 18, 0.84);
-  border: 1px solid rgba(200, 147, 60, 0.55);
-  color: #f6d799;
-  font-size: 15px;
-  font-weight: 700;
-  pointer-events: none;
-}
+/* 滑屏换台轻提示已随上下台功能移除 */
 
 /* 半透明左侧双栏选台抽屉 */
 .live-drawer-backdrop {
