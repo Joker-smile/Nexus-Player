@@ -17,7 +17,7 @@ const DB_VERSION = 1;
 const BLOB_STORE = 'blobs';
 const META_STORE = 'metas';
 
-export type CacheStatus = 'downloading' | 'paused' | 'done' | 'error';
+export type CacheStatus = 'queued' | 'downloading' | 'paused' | 'done' | 'error';
 
 export interface CachedEpisodeMeta {
   key: string;              // 剧集原始播放地址（未加代理前缀）
@@ -142,6 +142,12 @@ export function extractSourceQuery(url: string): string {
   if (qIdx === -1) return '';
   if (url.includes('127.0.0.1:')) return '';
   return url.slice(qIdx);
+}
+
+/** 从集名中提取集序号（第01集 / EP01 / 01 → 1） */
+export function episodeNumber(name: string): number | null {
+  const m = (name || '').match(/\d+/);
+  return m ? parseInt(m[0], 10) : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -512,6 +518,10 @@ class DownloadCacheServiceCore {
     }
 
     const isMp4 = kindHint === 'mp4' || (kindHint === 'auto' && /\.mp4(?:[?#]|$)/i.test(sanitizeEpisodeUrl(ep.url)));
+    // 腾讯视频式队列语义：同一时刻只有一个「正在缓存」，其余显示「等待中」
+    const busy = this.nativeMode
+      ? Object.values(this.metas.value).some(m => m.status === 'downloading')
+      : this.activeKey !== null || this.queue.length > 0;
     const meta: CachedEpisodeMeta = existing || {
       key,
       videoId: video.id,
@@ -530,7 +540,7 @@ class DownloadCacheServiceCore {
       createdAt: formatNow(),
       updatedAt: formatNow(),
     };
-    meta.status = 'downloading';
+    meta.status = busy ? 'queued' : 'downloading';
     meta.error = '';
     meta.updatedAt = formatNow();
     this.emitMeta(meta, true);
@@ -606,6 +616,9 @@ class DownloadCacheServiceCore {
     const key = this.metaKeyOf(rawEpisodeUrl);
     const meta = this.metas.value[key];
     if (!meta || meta.status === 'done' || meta.status === 'downloading') return;
+    const busy = this.nativeMode
+      ? Object.values(this.metas.value).some(m => m.status === 'downloading')
+      : this.activeKey !== null || this.queue.length > 0;
     if (this.nativeMode) {
       // 原生：重新 enqueue 即续传（服务端跳过已存在分片）
       void this.nativeCache.enqueue({
@@ -617,13 +630,13 @@ class DownloadCacheServiceCore {
         line: meta.lineName,
         kind: meta.kind,
       }).catch(() => {});
-      meta.status = 'downloading';
+      meta.status = busy ? 'queued' : 'downloading';
       meta.error = '';
       meta.updatedAt = formatNow();
       this.emitMeta(meta, true);
       return;
     }
-    meta.status = 'downloading';
+    meta.status = busy ? 'queued' : 'downloading';
     meta.error = '';
     meta.updatedAt = formatNow();
     this.emitMeta(meta, true);
@@ -697,6 +710,85 @@ class DownloadCacheServiceCore {
     return Boolean(m && m.status === 'downloading');
   }
 
+  /**
+   * 跨线路查找同集缓存：当前线路播不了时，若有其他线路已缓存同一集，
+   * 返回该缓存（key 即可播放的本地/缓存地址）。
+   * 匹配规则：同 videoId + 集名相同，或集名中的数字相同（第01集 / EP01）。
+   */
+  public findCachedMetaForEpisode(
+    videoId: string,
+    episodeName: string,
+    excludeUrl?: string
+  ): CachedEpisodeMeta | null {
+    const num = episodeNumber(episodeName);
+    const candidates = Object.values(this.metas.value).filter(
+      m => m.status === 'done' && m.videoId === videoId && m.key !== excludeUrl
+    );
+    return (
+      candidates.find(m => m.episodeName === episodeName) ||
+      (num !== null ? candidates.find(m => episodeNumber(m.episodeName) === num) : null) ||
+      null
+    );
+  }
+
+  /** 影片级：全部暂停（下载中 + 等待中） */
+  public pauseVideo(videoId: string): number {
+    let n = 0;
+    Object.values(this.metas.value).forEach(m => {
+      if (m.videoId === videoId && (m.status === 'downloading' || m.status === 'queued')) {
+        this.pauseEpisode(m.key);
+        n++;
+      }
+    });
+    return n;
+  }
+
+  /** 影片级：全部继续（暂停/失败/等待 → 重新入队） */
+  public resumeVideo(videoId: string): number {
+    let n = 0;
+    Object.values(this.metas.value).forEach(m => {
+      if (m.videoId === videoId && (m.status === 'paused' || m.status === 'error')) {
+        this.resumeEpisode(m.key);
+        n++;
+      }
+    });
+    return n;
+  }
+
+  /** 影片级：删除整部影片的全部缓存 */
+  public async removeVideo(videoId: string): Promise<void> {
+    const keys = Object.values(this.metas.value)
+      .filter(m => m.videoId === videoId)
+      .map(m => m.key);
+    for (const key of keys) {
+      await this.removeEpisode(key);
+    }
+  }
+
+  /** 全局：暂停全部任务 */
+  public pauseAll(): void {
+    Object.values(this.metas.value).forEach(m => {
+      if (m.status === 'downloading' || m.status === 'queued') {
+        this.pauseEpisode(m.key);
+      }
+    });
+  }
+
+  /** 全局：开始全部任务 */
+  public resumeAll(): void {
+    Object.values(this.metas.value).forEach(m => {
+      if (m.status === 'paused' || m.status === 'error') {
+        this.resumeEpisode(m.key);
+      }
+    });
+  }
+
+  public hasActiveTask(): boolean {
+    return Object.values(this.metas.value).some(
+      m => m.status === 'downloading' || m.status === 'queued'
+    );
+  }
+
   public totalBytes(): number {
     return Object.values(this.metas.value).reduce((sum, m) => sum + (m.downloadedBytes || 0), 0);
   }
@@ -731,11 +823,16 @@ class DownloadCacheServiceCore {
     const next = this.queue.shift();
     if (!next) return;
     const meta = this.metas.value[next];
-    if (!meta || meta.status !== 'downloading') {
+    if (!meta || (meta.status !== 'downloading' && meta.status !== 'queued')) {
       void this.pumpQueue();
       return;
     }
     this.activeKey = next;
+    // 队列头任务转「正在缓存」（腾讯视频语义：等待中 → 正在缓存）
+    meta.status = 'downloading';
+    meta.updatedAt = formatNow();
+    this.emitMeta(meta, true);
+    void this.persistMeta(meta);
     try {
       if (meta.kind === 'mp4') {
         await this.downloadMp4(meta);

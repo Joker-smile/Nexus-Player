@@ -27,8 +27,8 @@
         <button class="vod-topbar-btn" @click="openDlnaCast" title="DLNA 无线投屏">
           📺 投屏
         </button>
-        <button class="vod-topbar-btn" @click="openCacheMenu" title="下载缓存当前剧集 / 全部选集">
-          ⬇️ 缓存
+        <button class="vod-topbar-btn" @click="openCacheSheet" title="下载缓存剧集（腾讯视频式选集下载）">
+          ⬇️ 缓存<span class="chip-dl-badge" v-if="videoDownloadingCount > 0">{{ videoDownloadingCount }}</span>
         </button>
         <button class="vod-topbar-btn" @click="$emit('openHistory')" title="观看历史">
           🕒 历史
@@ -147,10 +147,11 @@
           </button>
           <button
             class="vod-action-chip"
-            @click="openCacheMenu"
+            @click="openCacheSheet"
           >
             <span class="chip-icon">⬇️</span>
             <span>{{ currentEpCacheLabel }}</span>
+            <span class="chip-dl-badge" v-if="videoDownloadingCount > 0">{{ videoDownloadingCount }}</span>
           </button>
         </div>
 
@@ -354,40 +355,81 @@
       </div>
     </transition>
 
-    <!-- 缓存菜单（迷你弹窗：遥控/键盘导航沿用通用弹窗链路） -->
-    <transition name="live-drawer-fade">
-      <div
-        v-if="showCacheMenu"
-        class="modal-overlay cache-menu-overlay"
-        @click.self="showCacheMenu = false"
-      >
-        <div class="cache-menu glass-panel">
-          <h4 class="cache-menu-title">⬇️ 下载缓存</h4>
-          <button class="cache-menu-btn" @click="cacheCurrentEpisode">
-            <span class="cmb-icon">📄</span>
-            <span class="cmb-text">
-              <b>缓存本集</b>
-              <small>{{ currentEpCacheLabel }}</small>
-            </span>
+    <!-- 缓存选集抽屉（腾讯视频式：勾选集数 → 底部下载栏） -->
+    <div
+      v-if="showCacheSheet"
+      class="modal-overlay cache-sheet-overlay"
+      @click.self="closeCacheSheet"
+    >
+      <div class="cache-sheet glass-panel">
+        <div class="cache-sheet-head">
+          <h4>选择要缓存的剧集</h4>
+          <button class="cache-sheet-close" data-close @click="closeCacheSheet">✕</button>
+        </div>
+
+        <!-- 线路切换（不同采集站的线路独立缓存） -->
+        <div class="cache-sheet-lines" v-if="video.lines.length > 1">
+          <button
+            v-for="(ln, idx) in video.lines"
+            :key="'csline_' + idx"
+            class="cs-line-pill"
+            :class="{ active: cacheLineIndex === idx }"
+            @click="cacheLineIndex = idx"
+          >
+            {{ ln.sourceName }}
           </button>
-          <button class="cache-menu-btn" @click="cacheAllEpisodes">
-            <span class="cmb-icon">📚</span>
-            <span class="cmb-text">
-              <b>缓存全部选集（{{ currentEpisodes.length }} 集）</b>
-              <small>后台下载，可随时暂停</small>
-            </span>
+        </div>
+
+        <div class="cache-sheet-sub">
+          <span>已缓存 <b class="cs-done">{{ doneCountInLine }}</b> 集 · 共 {{ sheetEpisodes.length }} 集</span>
+          <button class="ep-sort-btn" @click="toggleSelectAll">
+            {{ allSelectableSelected ? '取消全选' : '全选' }}
           </button>
-          <button class="cache-menu-btn" @click="openManager">
-            <span class="cmb-icon">🗂</span>
-            <span class="cmb-text">
-              <b>缓存管理</b>
-              <small>查看进度 / 离线播放列表</small>
+        </div>
+
+        <div class="cache-sheet-grid">
+          <button
+            v-for="ep in sheetEpisodes"
+            :key="'cache_' + ep.url"
+            class="cache-ep-cell"
+            :class="{
+              selected: selectedUrls.has(ep.url),
+              done: isEpDone(ep),
+              downloading: isEpDownloading(ep),
+              unsupported: !isEpCacheable(ep)
+            }"
+            :disabled="isEpDone(ep) || isEpDownloading(ep) || !isEpCacheable(ep)"
+            :title="isEpCacheable(ep) ? '' : '该集是网页播放页，无法缓存'"
+            @click="toggleSelect(ep)"
+          >
+            <span class="cce-check" :class="{ on: selectedUrls.has(ep.url) || isEpDone(ep) }">
+              {{ isEpDone(ep) || selectedUrls.has(ep.url) ? '✓' : '' }}
             </span>
+            <span class="cce-name">{{ ep.name }}</span>
+            <span class="cce-state" v-if="isEpDone(ep)">已缓存</span>
+            <span class="cce-state" v-else-if="isEpDownloading(ep)">
+              {{ Math.round((epCacheMeta(ep)?.progress || 0) * 100) }}%
+            </span>
+            <span class="cce-state unsupported" v-else-if="!isEpCacheable(ep)">不支持</span>
           </button>
-          <button class="cache-menu-btn cancel" data-close @click="showCacheMenu = false">取消</button>
+        </div>
+
+        <div class="cache-sheet-footer">
+          <span class="cs-selected">已选 <b>{{ selectedCount }}</b> 集</span>
+          <div class="cs-actions">
+            <button class="cache-btn" data-close @click="closeCacheSheet">取消</button>
+            <button class="cache-btn" @click="openManager">缓存管理</button>
+            <button
+              class="cache-btn primary"
+              :disabled="selectedCount === 0"
+              @click="downloadSelected"
+            >
+              下载（{{ selectedCount }}）
+            </button>
+          </div>
         </div>
       </div>
-    </transition>
+    </div>
   </div>
 </template>
 
@@ -395,7 +437,8 @@
 import { ref, computed, watch, nextTick, defineAsyncComponent } from 'vue';
 import type { VideoDetail, VideoEpisode } from '../types/video';
 import { onImageError } from '../utils/image';
-import { DownloadCacheService, type CachedEpisodeMeta } from '../services/downloadCacheService';
+import { isDirectVideoUrl } from '../utils/video';
+import { DownloadCacheService, episodeNumber, type CachedEpisodeMeta } from '../services/downloadCacheService';
 
 const PlayerView = defineAsyncComponent(() => import('./PlayerView.vue'));
 
@@ -463,9 +506,10 @@ const cycleNextLine = () => {
   emit('switchLine', nextIdx);
 };
 
-/* ---------------- 下载缓存 ---------------- */
+/* ---------------- 下载缓存（腾讯视频式选集抽屉） ---------------- */
 
-const showCacheMenu = ref(false);
+const showCacheSheet = ref(false);
+const selectedUrls = ref<Set<string>>(new Set());
 
 const currentEpCache = computed<CachedEpisodeMeta | null>(() =>
   DownloadCacheService.getMeta(props.videoUrl)
@@ -476,10 +520,105 @@ const currentEpCacheLabel = computed(() => {
   if (!m) return '缓存';
   if (m.status === 'done') return '已缓存';
   if (m.status === 'downloading') return `缓存中 ${Math.round(m.progress * 100)}%`;
+  if (m.status === 'queued') return '排队中';
   if (m.status === 'paused') return '已暂停';
   if (m.status === 'error') return '缓存失败';
   return '缓存';
 });
+
+const epCacheMeta = (ep: VideoEpisode): CachedEpisodeMeta | null =>
+  DownloadCacheService.getMeta(ep.url);
+
+/** 仅直链（m3u8/mp4/flv/ts）可缓存；share 网页播放页无法下载 */
+const isEpCacheable = (ep: VideoEpisode): boolean => isDirectVideoUrl(ep.url);
+
+/** 缓存抽屉内可切换线路（不同采集站线路独立缓存） */
+const cacheLineIndex = ref(props.currentLineIndex);
+watch(() => props.currentLineIndex, (idx) => {
+  if (showCacheSheet.value) cacheLineIndex.value = idx;
+});
+
+const sheetEpisodes = computed<VideoEpisode[]>(
+  () => props.video.lines?.[cacheLineIndex.value]?.episodes || []
+);
+
+const isEpDone = (ep: VideoEpisode): boolean => DownloadCacheService.isCached(ep.url);
+const isEpDownloading = (ep: VideoEpisode): boolean => {
+  const m = epCacheMeta(ep);
+  return Boolean(m && (m.status === 'downloading' || m.status === 'queued'));
+};
+
+const doneCountInLine = computed(
+  () => sheetEpisodes.value.filter(ep => isEpDone(ep)).length
+);
+
+/** 当前影片全部下载中/排队集数（缓存按钮角标，跨线路统计） */
+const videoDownloadingCount = computed(() =>
+  Object.values(DownloadCacheService.metas.value)
+    .filter(m => m.videoId === props.video.id && (m.status === 'downloading' || m.status === 'queued'))
+    .length
+);
+
+const selectableEps = computed(
+  () => sheetEpisodes.value.filter(ep => !isEpDone(ep) && !isEpDownloading(ep) && isEpCacheable(ep))
+);
+
+const allSelectableSelected = computed(
+  () => selectableEps.value.length > 0 &&
+    selectableEps.value.every(ep => selectedUrls.value.has(ep.url))
+);
+
+const selectedCount = computed(() => selectedUrls.value.size);
+
+const openCacheSheet = () => {
+  cacheLineIndex.value = props.currentLineIndex;
+  // 默认勾选当前正在播放的集（在所选线路中按集名/集序匹配）
+  const urls = new Set<string>();
+  const num = episodeNumber(props.episodeName);
+  const target = sheetEpisodes.value.find(ep => ep.url === props.videoUrl) ||
+    (num !== null ? sheetEpisodes.value.find(ep => episodeNumber(ep.name) === num) : undefined);
+  if (target && !isEpDone(target) && !isEpDownloading(target) && isEpCacheable(target)) {
+    urls.add(target.url);
+  }
+  selectedUrls.value = urls;
+  showCacheSheet.value = true;
+};
+
+const closeCacheSheet = () => {
+  showCacheSheet.value = false;
+  selectedUrls.value = new Set();
+};
+
+const toggleSelect = (ep: VideoEpisode) => {
+  const next = new Set(selectedUrls.value);
+  if (next.has(ep.url)) next.delete(ep.url);
+  else next.add(ep.url);
+  selectedUrls.value = next;
+};
+
+const toggleSelectAll = () => {
+  if (allSelectableSelected.value) {
+    selectedUrls.value = new Set();
+  } else {
+    selectedUrls.value = new Set(selectableEps.value.map(ep => ep.url));
+  }
+};
+
+const downloadSelected = () => {
+  const line = props.video.lines?.[cacheLineIndex.value];
+  const lineName = line?.sourceName || props.sourceName;
+  const eps = sheetEpisodes.value.filter(ep => selectedUrls.value.has(ep.url));
+  if (eps.length === 0) return;
+  eps.forEach(ep => DownloadCacheService.enqueueEpisode(props.video, lineName, ep));
+  const pending = eps.filter(ep => !DownloadCacheService.isCached(ep.url)).length;
+  emit('toast', `⬇️ 已加入下载队列 ${pending} 集（等待中任务会依次缓存）`);
+  closeCacheSheet();
+};
+
+const openManager = () => {
+  showCacheSheet.value = false;
+  emit('openCacheManager');
+};
 
 /** 剧集徽标（选集网格 / 横向选集条 / 全部选集抽屉共用） */
 const epBadge = (ep: VideoEpisode): CachedEpisodeMeta | null =>
@@ -488,42 +627,9 @@ const epBadge = (ep: VideoEpisode): CachedEpisodeMeta | null =>
 const epBadgeLabel = (m: CachedEpisodeMeta): string => {
   if (m.status === 'done') return '✓';
   if (m.status === 'downloading') return `${Math.round(m.progress * 100)}%`;
+  if (m.status === 'queued') return '⏳';
   if (m.status === 'paused') return '⏸';
   return '!';
-};
-
-const openCacheMenu = () => {
-  showCacheMenu.value = true;
-};
-
-const cacheCurrentEpisode = () => {
-  showCacheMenu.value = false;
-  const line = props.video.lines?.[props.currentLineIndex];
-  const ep: VideoEpisode = { name: props.episodeName, url: props.videoUrl };
-  const meta = DownloadCacheService.enqueueEpisode(props.video, line?.sourceName || props.sourceName, ep);
-  if (!meta) {
-    emit('toast', '⚠️ 当前环境不支持缓存');
-    return;
-  }
-  if (meta.status === 'downloading') {
-    emit('toast', `⬇️ 开始缓存「${props.video.title} ${props.episodeName}」，安卓端退出页面后仍继续下载`);
-  }
-};
-
-const cacheAllEpisodes = () => {
-  showCacheMenu.value = false;
-  const pending = props.currentEpisodes.filter(ep => !DownloadCacheService.isCached(ep.url)).length;
-  if (pending === 0) {
-    emit('toast', '✅ 本线路所有剧集都已在缓存中');
-    return;
-  }
-  DownloadCacheService.enqueueAllEpisodes(props.video, props.currentLineIndex);
-  emit('toast', `⬇️ 已加入缓存队列 ${pending} 集，后台依次下载（可随时暂停）`);
-};
-
-const openManager = () => {
-  showCacheMenu.value = false;
-  emit('openCacheManager');
 };
 
 const selectEpisodeFromSheet = (ep: VideoEpisode) => {
@@ -1581,71 +1687,266 @@ watch(() => props.videoUrl, () => {
   }
 }
 
-/* ---------------- 缓存菜单迷你弹窗 ---------------- */
-.cache-menu-overlay {
-  z-index: 1250;
-}
-
-.cache-menu {
-  width: min(360px, 88vw);
-  padding: 18px 16px 14px;
-  border-radius: var(--radius-lg);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.cache-menu-title {
-  margin: 0 0 6px;
-  font-size: 15.5px;
-  text-align: center;
-}
-
-.cache-menu-btn {
+/* ---------------- 缓存选集抽屉（腾讯视频式） ---------------- */
+.cache-sheet-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  background: rgba(10, 10, 12, 0.72);
+  backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 11px 14px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  color: #eef0f4;
-  cursor: pointer;
-  text-align: left;
-  transition: background 0.15s;
-}
-
-.cache-menu-btn:hover {
-  background: rgba(200, 147, 60, 0.16);
-  border-color: rgba(200, 147, 60, 0.4);
-}
-
-.cache-menu-btn.cancel {
   justify-content: center;
-  background: transparent;
-  color: var(--text-muted);
-  border-color: rgba(255, 255, 255, 0.1);
 }
 
-.cmb-icon {
-  font-size: 20px;
+.cache-sheet {
+  width: min(680px, 94vw);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 14px;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+
+.cache-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.cache-sheet-head h4 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.cache-sheet-close {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.cache-sheet-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+}
+
+/* 线路切换 pills */
+.cache-sheet-lines {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin-bottom: 4px;
   flex-shrink: 0;
 }
 
-.cmb-text {
+.cs-line-pill {
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #cfd4dc;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cs-line-pill.active {
+  background: rgba(200, 147, 60, 0.2);
+  border-color: rgba(200, 147, 60, 0.55);
+  color: #f6d799;
+}
+
+.cache-ep-cell.unsupported {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.cce-state.unsupported {
+  color: #f87171;
+}
+
+.cs-done {
+  color: #4ade80;
+}
+
+.cache-sheet-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  align-content: start;
+  padding-right: 4px;
+}
+
+.cache-ep-cell {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 6px;
+  height: 42px;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #d1d5db;
+  font-size: 12px;
+  cursor: pointer;
   min-width: 0;
 }
 
-.cmb-text b {
-  font-size: 13.5px;
+.cache-ep-cell:hover:not(:disabled) {
+  border-color: rgba(200, 147, 60, 0.45);
 }
 
-.cmb-text small {
-  font-size: 11px;
-  color: var(--text-muted);
+.cache-ep-cell.selected {
+  background: rgba(200, 147, 60, 0.14);
+  border-color: rgba(200, 147, 60, 0.55);
+  color: #f6d799;
+}
+
+.cache-ep-cell.done {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.cache-ep-cell.downloading {
+  cursor: default;
+  border-color: rgba(200, 147, 60, 0.3);
+}
+
+.cce-check {
+  width: 15px;
+  height: 15px;
+  border-radius: 4.5px;
+  border: 1.5px solid rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.04);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  flex-shrink: 0;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.cce-check.on {
+  background: var(--accent-gradient);
+  border-color: transparent;
+  color: #141414;
+}
+
+.cache-ep-cell.done .cce-check {
+  background: rgba(34, 197, 94, 0.9);
+  border-color: transparent;
+  color: #06280f;
+}
+
+.cce-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.cce-state {
+  font-size: 10.5px;
+  color: #d6a54c;
+  flex-shrink: 0;
+}
+
+.cache-ep-cell.done .cce-state {
+  color: #4ade80;
+}
+
+.cache-sheet-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+  margin-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cs-selected {
+  font-size: 12.5px;
+  color: #cfd3da;
+}
+
+.cs-selected b {
+  color: #d6a54c;
+}
+
+.cs-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cache-btn {
+  background: rgba(255, 255, 255, 0.08);
+  color: #eef0f4;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cache-btn.primary {
+  background: var(--accent-gradient);
+  color: #141414;
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.cache-btn.primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 缓存按钮角标（下载中/排队数量） */
+.chip-dl-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.9);
+  color: #06280f;
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.vod-action-chip .chip-dl-badge {
+  position: absolute;
+  top: -4px;
+  right: -2px;
+  margin-left: 0;
+}
+
+.vod-action-chip {
+  position: relative;
 }
 </style>

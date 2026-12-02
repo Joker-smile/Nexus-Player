@@ -12,6 +12,16 @@
           <span><b>{{ groups.length }}</b> 部影片</span>
           <span><b>{{ doneCount }}</b> 集已缓存</span>
           <span>占用 <b>{{ formatBytes(totalBytes) }}</b></span>
+          <button
+            v-if="DownloadCacheService.hasActiveTask()"
+            class="cache-clear-all pause-all"
+            @click="onPauseAll"
+          >全部暂停</button>
+          <button
+            v-else-if="resumableCount > 0"
+            class="cache-clear-all resume-all"
+            @click="onResumeAll"
+          >全部开始</button>
           <button class="cache-clear-all" @click="onClearAll" :disabled="groups.length === 0">清空全部</button>
         </div>
 
@@ -20,7 +30,7 @@
             v-for="g in groups"
             :key="g.id"
             class="cache-group"
-            @click="expanded = g"
+            @click="expandedId = g.id"
           >
             <img
               v-if="g.cover"
@@ -39,7 +49,10 @@
                 <span>{{ g.doneCount }}/{{ g.total }} 集已缓存</span>
                 <span>{{ formatBytes(g.bytes) }}</span>
                 <span v-if="g.downloadingCount > 0" class="ci-status st-downloading">
-                  ↓ {{ g.downloadingCount }} 集下载中
+                  ↓ {{ g.downloadingCount }} 集缓存中
+                </span>
+                <span v-if="g.queuedCount > 0" class="ci-status st-queued">
+                  ⏳ {{ g.queuedCount }} 集等待中
                 </span>
                 <span v-if="g.pausedCount > 0" class="ci-status st-paused">
                   ⏸ {{ g.pausedCount }} 集暂停
@@ -63,7 +76,7 @@
 
       <!-- ========= 第二层：某部影片的缓存集数 ========= -->
       <template v-else>
-        <button class="cache-back" @click="expanded = null">‹ 返回缓存列表</button>
+        <button class="cache-back" @click="expandedId = null">‹ 返回缓存列表</button>
         <div class="cache-detail-head">
           <img
             v-if="expanded.cover"
@@ -79,8 +92,22 @@
             <h3 class="cache-detail-title">{{ expanded.title }}</h3>
             <p class="cache-detail-sub">
               已缓存 {{ expanded.metas.length }} 集 · {{ formatBytes(expanded.bytes) }}
-              <template v-if="expanded.downloadingCount > 0"> · {{ expanded.downloadingCount }} 集下载中</template>
+              <template v-if="expanded.downloadingCount > 0"> · {{ expanded.downloadingCount }} 集缓存中</template>
+              <template v-if="expanded.queuedCount > 0"> · {{ expanded.queuedCount }} 集等待中</template>
             </p>
+            <div class="cache-detail-ops">
+              <button
+                v-if="expanded.downloadingCount > 0 || expanded.queuedCount > 0"
+                class="cache-btn"
+                @click.stop="onPauseVideo(expanded)"
+              >全部暂停</button>
+              <button
+                v-else-if="expanded.pausedCount > 0"
+                class="cache-btn primary"
+                @click.stop="onResumeVideo(expanded)"
+              >全部继续</button>
+              <button class="cache-btn danger" @click.stop="onRemoveVideo(expanded)">删除本片缓存</button>
+            </div>
           </div>
         </div>
 
@@ -149,7 +176,7 @@ const emit = defineEmits<{
 
 // 每次打开都回到影片列表层
 watch(() => props.visible, (v) => {
-  if (v) expanded.value = null;
+  if (v) expandedId.value = null;
 });
 
 interface CacheGroup {
@@ -160,12 +187,16 @@ interface CacheGroup {
   total: number;
   doneCount: number;
   downloadingCount: number;
+  queuedCount: number;
   pausedCount: number;
   bytes: number;
   lastUpdated: number;
 }
 
-const expanded = ref<CacheGroup | null>(null);
+const expandedId = ref<string | null>(null);
+const expanded = computed<CacheGroup | null>(
+  () => groups.value.find(g => g.id === expandedId.value) || null
+);
 
 const groups = computed<CacheGroup[]>(() => {
   const map = new Map<string, CacheGroup>();
@@ -182,6 +213,7 @@ const groups = computed<CacheGroup[]>(() => {
         total: 0,
         doneCount: 0,
         downloadingCount: 0,
+        queuedCount: 0,
         pausedCount: 0,
         bytes: 0,
         lastUpdated: 0,
@@ -193,6 +225,7 @@ const groups = computed<CacheGroup[]>(() => {
     g.lastUpdated = Math.max(g.lastUpdated, m.updatedAt);
     if (m.status === 'done') g.doneCount++;
     if (m.status === 'downloading') g.downloadingCount++;
+    if (m.status === 'queued') g.queuedCount++;
     if (m.status === 'paused' || m.status === 'error') g.pausedCount++;
   }
   const arr = [...map.values()];
@@ -235,12 +268,45 @@ const groupProgress = (g: CacheGroup): number => {
 
 const statusLabel = (m: CachedEpisodeMeta): string => {
   switch (m.status) {
-    case 'done': return '✓';
-    case 'downloading': return '↓ 下载中';
+    case 'done': return '✓ 已缓存';
+    case 'downloading': return '↓ 正在缓存';
+    case 'queued': return '⏳ 等待中';
     case 'paused': return '⏸ 已暂停';
     case 'error': return '⚠ 失败';
     default: return m.status;
   }
+};
+
+const resumableCount = computed(
+  () => Object.values(DownloadCacheService.metas.value)
+    .filter(m => m.status === 'paused' || m.status === 'error').length
+);
+
+const onPauseAll = () => {
+  DownloadCacheService.pauseAll();
+  emit('toast', '已暂停全部下载任务');
+};
+
+const onResumeAll = () => {
+  DownloadCacheService.resumeAll();
+  emit('toast', '已开始全部下载任务');
+};
+
+const onPauseVideo = (g: CacheGroup) => {
+  DownloadCacheService.pauseVideo(g.id);
+  emit('toast', `已暂停「${g.title}」的全部下载`);
+};
+
+const onResumeVideo = (g: CacheGroup) => {
+  DownloadCacheService.resumeVideo(g.id);
+  emit('toast', `已继续「${g.title}」的下载`);
+};
+
+const onRemoveVideo = async (g: CacheGroup) => {
+  if (!confirm(`确定删除「${g.title}」的全部 ${g.metas.length} 集缓存吗？`)) return;
+  await DownloadCacheService.removeVideo(g.id);
+  expandedId.value = null;
+  emit('toast', '已删除本片全部缓存');
 };
 
 const onPause = (m: CachedEpisodeMeta) => {
@@ -260,7 +326,7 @@ const onRemove = async (m: CachedEpisodeMeta) => {
 const onClearAll = async () => {
   if (!confirm('确定清空全部缓存视频吗？')) return;
   await DownloadCacheService.clearAll();
-  expanded.value = null;
+  expandedId.value = null;
   emit('toast', '已清空全部缓存');
 };
 
@@ -343,6 +409,26 @@ const onPlay = (m: CachedEpisodeMeta) => {
 .cache-clear-all:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.cache-clear-all.pause-all {
+  background: rgba(255, 255, 255, 0.08);
+  color: #eef0f4;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.cache-clear-all.resume-all {
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+  border-color: rgba(34, 197, 94, 0.4);
+}
+
+.cache-detail-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
 }
 
 .cache-list {
@@ -520,6 +606,7 @@ const onPlay = (m: CachedEpisodeMeta) => {
 
 .ci-status.st-done { color: #4ade80; }
 .ci-status.st-downloading { color: #d6a54c; }
+.ci-status.st-queued { color: #9aa0a8; }
 .ci-status.st-paused { color: #9aa0a8; }
 .ci-status.st-error { color: #f87171; }
 

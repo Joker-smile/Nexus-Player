@@ -209,10 +209,12 @@ public class DownloadService extends Service {
                         kickService(ctx);
                         return;
                     }
-                    existing.put("status", "downloading");
+                    existing.put("status", hasActiveTaskLocked() ? "queued" : "downloading");
                     existing.put("error", "");
                 } else {
-                    task.put("status", "downloading");
+                    // 队列语义：已有任务在跑时新任务排队等待
+                    boolean busy = hasActiveTaskLocked();
+                    task.put("status", busy ? "queued" : "downloading");
                     task.put("progress", 0d);
                     task.put("downloadedBytes", 0L);
                     task.put("segmentCount", 0);
@@ -243,9 +245,12 @@ public class DownloadService extends Service {
         try {
             synchronized (REG_LOCK) {
                 JSONObject t = findTask(key);
-                if (t != null && "downloading".equals(t.optString("status"))) {
-                    t.put("status", "paused");
-                    saveRegistryLocked(ctx);
+                if (t != null) {
+                    String s = t.optString("status");
+                    if ("downloading".equals(s) || "queued".equals(s)) {
+                        t.put("status", "paused");
+                        saveRegistryLocked(ctx);
+                    }
                 }
             }
             CachePlugin.emitProgressSnapshot();
@@ -327,7 +332,10 @@ public class DownloadService extends Service {
     private static boolean hasActiveTaskLocked() {
         for (int i = 0; i < registry.length(); i++) {
             JSONObject t = registry.optJSONObject(i);
-            if (t != null && "downloading".equals(t.optString("status"))) return true;
+            if (t != null) {
+                String s = t.optString("status");
+                if ("downloading".equals(s) || "queued".equals(s)) return true;
+            }
         }
         return false;
     }
@@ -336,9 +344,13 @@ public class DownloadService extends Service {
         while (true) {
             JSONObject task = nextTask();
             if (task == null) return;
-            String key = task.optString("key");
             String kind = task.optString("kind", "hls");
             try {
+                synchronized (REG_LOCK) {
+                    task.put("status", "downloading");
+                    saveRegistryLocked(this);
+                }
+                CachePlugin.emitProgressSnapshot();
                 if ("mp4".equals(kind)) {
                     downloadMp4(this, task);
                 } else {
@@ -359,6 +371,13 @@ public class DownloadService extends Service {
 
     private JSONObject nextTask() {
         synchronized (REG_LOCK) {
+            // 先取排队任务，再兜底 downloading（兼容旧注册表）
+            for (int i = 0; i < registry.length(); i++) {
+                JSONObject t = registry.optJSONObject(i);
+                if (t != null && "queued".equals(t.optString("status"))) {
+                    return t;
+                }
+            }
             for (int i = 0; i < registry.length(); i++) {
                 JSONObject t = registry.optJSONObject(i);
                 if (t != null && "downloading".equals(t.optString("status"))) {

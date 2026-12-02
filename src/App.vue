@@ -1172,6 +1172,27 @@ const handleAutoSwitchLine = async (failedUrl?: string) => {
     }
   }
 
+  // 线路穷尽后的缓存兜底：同一集若有任意线路已缓存，直接切到缓存版本
+  // （断网/全线失效场景下，已缓存内容仍能继续观看）
+  if (activeVideo.value && currentEpisodeUrl.value) {
+    const cachedMeta = DownloadCacheService.findCachedMetaForEpisode(
+      activeVideo.value.id,
+      currentEpisodeName.value,
+      normalizePlayUrl(currentEpisodeUrl.value)
+    );
+    if (cachedMeta) {
+      pendingAutoSwitch.value = false;
+      externalPlayerError.value = '';
+      console.log(`[Auto Failover]: 全部线路不可用，切换到已缓存线路 (${cachedMeta.lineName})`);
+      playEpisode(
+        { name: currentEpisodeName.value, url: cachedMeta.key },
+        { keepFailoverState: true, resumeTime: lastPlaybackTime.value }
+      );
+      showToast(`⚡ 当前线路均不可用，已切换到已缓存内容（${cachedMeta.lineName}）继续播放`, 3000);
+      return;
+    }
+  }
+
   if (generation !== playGeneration.value) return;
   pendingAutoSwitch.value = false;
   externalPlayerError.value = '当前影片的所有可用视频源均暂时无法播放，请尝试手动切线或稍后重试';
