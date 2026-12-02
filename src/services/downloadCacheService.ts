@@ -389,10 +389,11 @@ class DownloadCacheServiceCore {
         req.onsuccess = () => {
           const map: Record<string, CachedEpisodeMeta> = {};
           (req.result || []).forEach((m: CachedEpisodeMeta) => {
-            // 上次运行中断的下载标记为暂停，允许手动续传
+            // 上次退出时正在下载的任务 → 标记为「等待中」，启动后自动续传
+            // （腾讯视频式：刷新/重开页面不丢下载进度；显式暂停的任务保持暂停）
             if (m.status === 'downloading') {
-              m.status = 'paused';
-              m.error = '应用退出中断，可继续下载';
+              m.status = 'queued';
+              m.error = '';
             }
             map[m.key] = m;
           });
@@ -432,6 +433,14 @@ class DownloadCacheServiceCore {
     }
     const metas = await this.loadAllMetas();
     this.metas.value = metas;
+    // 自动续传：把上次中断的「等待中」任务重新排入队列继续下载
+    const resumed = Object.values(metas)
+      .filter(m => m.status === 'queued')
+      .map(m => m.key);
+    if (resumed.length > 0) {
+      this.queue.push(...resumed);
+      void this.pumpQueue();
+    }
   }
 
   private async syncFromNative(): Promise<void> {

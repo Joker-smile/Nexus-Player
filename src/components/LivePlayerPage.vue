@@ -855,6 +855,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   min-width: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .live-hud-num {
@@ -1456,31 +1457,41 @@ onBeforeUnmount(() => {
   transform: translateX(-100%);
 }
 
-/* 手机窄屏 HUD 紧凑化 */
+/* 手机窄屏 HUD 紧凑化：优先保证「返回点播」与四个操作按钮完整可点 */
 @media (max-width: 680px) {
   .live-hud-top {
-    padding: max(10px, env(safe-area-inset-top, 10px)) 12px 14px;
+    padding: max(8px, env(safe-area-inset-top, 8px)) 10px 12px;
+    gap: 8px;
   }
 
-  .live-hud-btn {
-    height: 30px;
-    padding: 0 9px;
-    font-size: 11.5px;
+  .live-hud-top-left {
+    gap: 6px;
   }
 
   .live-hud-back-btn {
     padding: 0 10px;
-  }
-
-  .live-hud-name {
-    max-width: 32vw;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    font-size: 12px;
   }
 
   .live-hud-channel-badge {
     gap: 6px;
+  }
+
+  /* 窄屏收纳：LIVE 徽标与编码标签隐藏，台名超宽省略 */
+  .live-hud-live-pill,
+  .live-hud-codec {
+    display: none;
+  }
+
+  .live-hud-name {
+    font-size: 13.5px;
+    max-width: 30vw;
+  }
+
+  .live-hud-btn {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 11.5px;
   }
 
   .hud-btn-text,
