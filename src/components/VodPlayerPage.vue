@@ -27,6 +27,9 @@
         <button class="vod-topbar-btn" @click="openDlnaCast" title="DLNA 无线投屏">
           📺 投屏
         </button>
+        <button class="vod-topbar-btn" @click="openCacheMenu" title="下载缓存当前剧集 / 全部选集">
+          ⬇️ 缓存
+        </button>
         <button class="vod-topbar-btn" @click="$emit('openHistory')" title="观看历史">
           🕒 历史
         </button>
@@ -142,6 +145,13 @@
             <span class="chip-icon">📺</span>
             <span>投屏</span>
           </button>
+          <button
+            class="vod-action-chip"
+            @click="openCacheMenu"
+          >
+            <span class="chip-icon">⬇️</span>
+            <span>{{ currentEpCacheLabel }}</span>
+          </button>
         </div>
 
         <!-- 线路选择 -->
@@ -196,6 +206,9 @@
             >
               <span class="rail-playing-dot" v-if="videoUrl === ep.url">▶</span>
               <span class="rail-ep-text">{{ ep.name }}</span>
+              <span class="ep-cache-badge" v-if="epBadge(ep)" :class="'b-' + epBadge(ep)!.status">
+                {{ epBadgeLabel(epBadge(ep)!) }}
+              </span>
             </button>
           </div>
         </div>
@@ -244,6 +257,9 @@
             >
               <span class="ep-playing-mark" v-if="videoUrl === ep.url">▶</span>
               <span class="ep-btn-label">{{ ep.name }}</span>
+              <span class="ep-cache-badge" v-if="epBadge(ep)" :class="'b-' + epBadge(ep)!.status">
+                {{ epBadgeLabel(epBadge(ep)!) }}
+              </span>
             </button>
           </div>
         </div>
@@ -329,8 +345,46 @@
             >
               <span class="ep-playing-mark" v-if="videoUrl === ep.url">▶</span>
               <span class="ep-btn-label">{{ ep.name }}</span>
+              <span class="ep-cache-badge" v-if="epBadge(ep)" :class="'b-' + epBadge(ep)!.status">
+                {{ epBadgeLabel(epBadge(ep)!) }}
+              </span>
             </button>
           </div>
+        </div>
+      </div>
+    </transition>
+
+    <!-- 缓存菜单（迷你弹窗：遥控/键盘导航沿用通用弹窗链路） -->
+    <transition name="live-drawer-fade">
+      <div
+        v-if="showCacheMenu"
+        class="modal-overlay cache-menu-overlay"
+        @click.self="showCacheMenu = false"
+      >
+        <div class="cache-menu glass-panel">
+          <h4 class="cache-menu-title">⬇️ 下载缓存</h4>
+          <button class="cache-menu-btn" @click="cacheCurrentEpisode">
+            <span class="cmb-icon">📄</span>
+            <span class="cmb-text">
+              <b>缓存本集</b>
+              <small>{{ currentEpCacheLabel }}</small>
+            </span>
+          </button>
+          <button class="cache-menu-btn" @click="cacheAllEpisodes">
+            <span class="cmb-icon">📚</span>
+            <span class="cmb-text">
+              <b>缓存全部选集（{{ currentEpisodes.length }} 集）</b>
+              <small>后台下载，可随时暂停</small>
+            </span>
+          </button>
+          <button class="cache-menu-btn" @click="openManager">
+            <span class="cmb-icon">🗂</span>
+            <span class="cmb-text">
+              <b>缓存管理</b>
+              <small>查看进度 / 离线播放列表</small>
+            </span>
+          </button>
+          <button class="cache-menu-btn cancel" data-close @click="showCacheMenu = false">取消</button>
         </div>
       </div>
     </transition>
@@ -341,6 +395,7 @@
 import { ref, computed, watch, nextTick, defineAsyncComponent } from 'vue';
 import type { VideoDetail, VideoEpisode } from '../types/video';
 import { onImageError } from '../utils/image';
+import { DownloadCacheService, type CachedEpisodeMeta } from '../services/downloadCacheService';
 
 const PlayerView = defineAsyncComponent(() => import('./PlayerView.vue'));
 
@@ -384,6 +439,8 @@ const emit = defineEmits<{
   (e: 'selectVideo', video: VideoDetail): void;
   (e: 'openSettings'): void;
   (e: 'openHistory'): void;
+  (e: 'openCacheManager'): void;
+  (e: 'toast', message: string): void;
 }>();
 
 const isDescExpanded = ref(false);
@@ -404,6 +461,69 @@ const cycleNextLine = () => {
   if (props.video.lines.length <= 1) return;
   const nextIdx = (props.currentLineIndex + 1) % props.video.lines.length;
   emit('switchLine', nextIdx);
+};
+
+/* ---------------- 下载缓存 ---------------- */
+
+const showCacheMenu = ref(false);
+
+const currentEpCache = computed<CachedEpisodeMeta | null>(() =>
+  DownloadCacheService.getMeta(props.videoUrl)
+);
+
+const currentEpCacheLabel = computed(() => {
+  const m = currentEpCache.value;
+  if (!m) return '缓存';
+  if (m.status === 'done') return '已缓存';
+  if (m.status === 'downloading') return `缓存中 ${Math.round(m.progress * 100)}%`;
+  if (m.status === 'paused') return '已暂停';
+  if (m.status === 'error') return '缓存失败';
+  return '缓存';
+});
+
+/** 剧集徽标（选集网格 / 横向选集条 / 全部选集抽屉共用） */
+const epBadge = (ep: VideoEpisode): CachedEpisodeMeta | null =>
+  DownloadCacheService.getMeta(ep.url);
+
+const epBadgeLabel = (m: CachedEpisodeMeta): string => {
+  if (m.status === 'done') return '✓';
+  if (m.status === 'downloading') return `${Math.round(m.progress * 100)}%`;
+  if (m.status === 'paused') return '⏸';
+  return '!';
+};
+
+const openCacheMenu = () => {
+  showCacheMenu.value = true;
+};
+
+const cacheCurrentEpisode = () => {
+  showCacheMenu.value = false;
+  const line = props.video.lines?.[props.currentLineIndex];
+  const ep: VideoEpisode = { name: props.episodeName, url: props.videoUrl };
+  const meta = DownloadCacheService.enqueueEpisode(props.video, line?.sourceName || props.sourceName, ep);
+  if (!meta) {
+    emit('toast', '⚠️ 当前环境不支持缓存');
+    return;
+  }
+  if (meta.status === 'downloading') {
+    emit('toast', `⬇️ 开始缓存「${props.video.title} ${props.episodeName}」，安卓端退出页面后仍继续下载`);
+  }
+};
+
+const cacheAllEpisodes = () => {
+  showCacheMenu.value = false;
+  const pending = props.currentEpisodes.filter(ep => !DownloadCacheService.isCached(ep.url)).length;
+  if (pending === 0) {
+    emit('toast', '✅ 本线路所有剧集都已在缓存中');
+    return;
+  }
+  DownloadCacheService.enqueueAllEpisodes(props.video, props.currentLineIndex);
+  emit('toast', `⬇️ 已加入缓存队列 ${pending} 集，后台依次下载（可随时暂停）`);
+};
+
+const openManager = () => {
+  showCacheMenu.value = false;
+  emit('openCacheManager');
 };
 
 const selectEpisodeFromSheet = (ep: VideoEpisode) => {
@@ -833,6 +953,35 @@ watch(() => props.videoUrl, () => {
   white-space: nowrap;
 }
 
+/* 剧集缓存徽标：✓ 已缓存 / 百分比下载中 */
+.ep-cache-badge {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.ep-cache-badge.b-done {
+  background: rgba(34, 197, 94, 0.85);
+  color: #06280f;
+}
+
+.ep-cache-badge.b-downloading {
+  background: rgba(200, 147, 60, 0.9);
+  color: #141414;
+}
+
+.ep-cache-badge.b-paused,
+.ep-cache-badge.b-error {
+  background: rgba(255, 255, 255, 0.16);
+  color: #eef0f4;
+}
+
 .ep-sort-btn:hover {
   background: rgba(200, 147, 60, 0.22);
   border-color: rgba(200, 147, 60, 0.45);
@@ -881,6 +1030,7 @@ watch(() => props.videoUrl, () => {
 }
 
 .episodes-grid button {
+  position: relative;
   height: 34px;
   min-height: 34px;
   display: flex;
@@ -1171,6 +1321,7 @@ watch(() => props.videoUrl, () => {
 }
 
 .vod-sheet-ep-btn {
+  position: relative;
   height: 40px;
   padding: 0 8px;
   border-radius: 9px;
@@ -1367,6 +1518,7 @@ watch(() => props.videoUrl, () => {
   }
 
   .vod-ep-rail-card {
+    position: relative;
     flex: 0 0 auto;
     min-width: 74px;
     max-width: 150px;
@@ -1427,5 +1579,73 @@ watch(() => props.videoUrl, () => {
     padding: 12px;
     gap: 12px;
   }
+}
+
+/* ---------------- 缓存菜单迷你弹窗 ---------------- */
+.cache-menu-overlay {
+  z-index: 1250;
+}
+
+.cache-menu {
+  width: min(360px, 88vw);
+  padding: 18px 16px 14px;
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cache-menu-title {
+  margin: 0 0 6px;
+  font-size: 15.5px;
+  text-align: center;
+}
+
+.cache-menu-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #eef0f4;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s;
+}
+
+.cache-menu-btn:hover {
+  background: rgba(200, 147, 60, 0.16);
+  border-color: rgba(200, 147, 60, 0.4);
+}
+
+.cache-menu-btn.cancel {
+  justify-content: center;
+  background: transparent;
+  color: var(--text-muted);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.cmb-icon {
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.cmb-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cmb-text b {
+  font-size: 13.5px;
+}
+
+.cmb-text small {
+  font-size: 11px;
+  color: var(--text-muted);
 }
 </style>

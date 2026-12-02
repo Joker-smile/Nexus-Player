@@ -31,6 +31,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SSDPPlugin.class);
         registerPlugin(ScreenOrientationPlugin.class);
+        registerPlugin(CachePlugin.class);
         super.onCreate(savedInstanceState);
         
         if (this.bridge != null && this.bridge.getWebView() != null) {

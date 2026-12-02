@@ -177,6 +177,17 @@
   font-weight: 700;
 }
 
+/* 首页「缓存」入口：绿色徽标与缓存状态语义一致 */
+.cache-entry-btn.cache-badge,
+.cache-badge.nav-badge {
+  background: rgba(34, 197, 94, 0.9);
+  color: #06280f;
+}
+
+.cache-entry-btn:hover {
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
 .meta-header {
   display: flex;
   align-items: center;

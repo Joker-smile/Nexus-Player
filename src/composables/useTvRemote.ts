@@ -17,6 +17,7 @@ export interface TvRemoteContext {
   videoList: Ref<VideoDetail[]> | ComputedRef<VideoDetail[]>;
   showLibraryModal: Ref<boolean>;
   showSettingsModal: Ref<boolean>;
+  openCacheManager?: () => void;
   showLiveChannelDrawer?: Ref<boolean>;
   showVodEpisodeSheet?: Ref<boolean>;
   isElectron: Ref<boolean>;
@@ -99,7 +100,7 @@ export function useTvRemote(ctx: TvRemoteContext) {
     if (ctx.currentNavMode.value === 'vod') {
       keys.push('search-input', 'search-btn');
     }
-    keys.push('settings', 'favorites', 'history');
+    keys.push('settings', 'cache', 'favorites', 'history');
     if (ctx.currentNavMode.value === 'vod') {
       keys.push('latest');
     }
@@ -381,6 +382,9 @@ export function useTvRemote(ctx: TvRemoteContext) {
         break;
       case 'settings':
         ctx.showSettingsModal.value = true;
+        break;
+      case 'cache':
+        ctx.openCacheManager?.();
         break;
       case 'favorites':
         ctx.openFavoritesModal();

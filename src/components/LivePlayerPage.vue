@@ -187,7 +187,7 @@
         </header>
       </transition>
 
-      <!-- 悬浮底部 OSD 换台栏（仿电视家 / 央视频底栏） -->
+      <!-- 悬浮底部 OSD 栏：频道列表 + 节目信息（换台统一走频道列表/遥控上下台键） -->
       <transition name="hud-fade">
         <footer
           v-if="showHud && !isTvFullscreenOnly"
@@ -196,29 +196,18 @@
           @mouseenter="pauseHudAutoHide"
           @mouseleave="scheduleHudAutoHide"
         >
-          <div class="live-hud-bottom-left">
-            <button
-              class="live-drawer-trigger-btn"
-              @click="toggleDrawer"
-              title="打开频道分类列表"
-            >
-              <span>📋</span>
-              <span>频道列表</span>
-              <span class="trigger-count">{{ filteredChannels.length }}</span>
-            </button>
-            <div class="live-hud-program" v-if="currentChannel">
-              <span class="program-cat">{{ currentChannel.category }}</span>
-              <span class="program-intro">{{ currentChannel.intro || '实时光纤直播专线 · 极速高清' }}</span>
-            </div>
-          </div>
-
-          <div class="live-hud-bottom-right">
-            <button class="live-step-btn" @click="$emit('prevChannel')" title="上一台">
-              ◀ 上一台
-            </button>
-            <button class="live-step-btn" @click="$emit('nextChannel')" title="下一台">
-              下一台 ▶
-            </button>
+          <button
+            class="live-drawer-trigger-btn"
+            @click="toggleDrawer"
+            title="打开频道分类列表"
+          >
+            <span>📋</span>
+            <span>频道列表</span>
+            <span class="trigger-count">{{ filteredChannels.length }}</span>
+          </button>
+          <div class="live-hud-program" v-if="currentChannel">
+            <span class="program-cat">{{ currentChannel.category }}</span>
+            <span class="program-intro">{{ currentChannel.intro || '实时光纤直播专线 · 极速高清' }}</span>
           </div>
         </footer>
       </transition>
@@ -964,18 +953,9 @@ onBeforeUnmount(() => {
   background: transparent;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-start;
+  gap: 0;
   pointer-events: none;
-}
-
-.live-hud-bottom-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-  pointer-events: auto;
 }
 
 .live-drawer-trigger-btn {
@@ -1009,11 +989,13 @@ onBeforeUnmount(() => {
   min-width: 0;
   max-width: min(460px, 50vw);
   overflow: hidden;
+  margin-left: 10px;
   padding: 5px 12px;
   border-radius: 999px;
   background: rgba(14, 16, 20, 0.78);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.12);
+  pointer-events: auto;
 }
 
 .program-cat {
@@ -1033,34 +1015,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.live-hud-bottom-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  pointer-events: auto;
-}
-
-.live-step-btn {
-  height: 34px;
-  padding: 0 13px;
-  border-radius: 999px;
-  background: rgba(16, 18, 22, 0.82);
-  backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  color: #fff;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
-}
-
-.live-step-btn:hover {
-  background: rgba(200, 147, 60, 0.25);
-  border-color: rgba(200, 147, 60, 0.6);
 }
 
 /* 滑屏换台轻提示 */

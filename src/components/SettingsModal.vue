@@ -32,6 +32,7 @@
 
       <div class="about-footer">
         <span class="app-version">Nexus Player v{{ appVersion }}</span>
+        <button class="update-btn" @click="$emit('openCacheManager')">🗂 缓存管理</button>
         <button class="update-btn" @click="checkUpdate">检查更新</button>
       </div>
     </div>
@@ -46,7 +47,7 @@ const props = defineProps<{
   visible: boolean;
 }>();
 
-const emit = defineEmits(['close', 'saved']);
+const emit = defineEmits(['close', 'saved', 'openCacheManager']);
 
 const sources = ref<VideoSource[]>([]);
 const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';

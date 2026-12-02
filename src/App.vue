@@ -76,6 +76,15 @@
           title="配置视频源"
         >⚙️ <span class="btn-label">设置</span></button>
         <button
+          class="icon-btn cache-entry-btn"
+          :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'cache' }"
+          @click="showCacheManagerModal = true"
+          title="查看已缓存的视频（可离线播放）"
+        >
+          🗂 <span class="btn-label">缓存</span>
+          <span class="nav-badge cache-badge" v-if="cachedDoneCount > 0">{{ cachedDoneCount }}</span>
+        </button>
+        <button
           class="icon-btn fav-btn"
           :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'favorites' }"
           @click="openFavoritesModal"
@@ -115,6 +124,15 @@
       :visible="showSettingsModal"
       @close="showSettingsModal = false"
       @saved="handleSettingsSaved"
+      @openCacheManager="showSettingsModal = false; showCacheManagerModal = true"
+    />
+
+    <!-- 5. 视频缓存管理弹窗 -->
+    <CacheManagerModal
+      :visible="showCacheManagerModal"
+      @close="showCacheManagerModal = false"
+      @toast="showToast"
+      @playEpisode="playCachedEpisode"
     />
 
     <!-- 主体区域 -->
@@ -158,6 +176,8 @@
         @selectVideo="selectVideo"
         @openSettings="showSettingsModal = true"
         @openHistory="openHistoryModal"
+        @openCacheManager="showCacheManagerModal = true"
+        @toast="showToast"
       />
 
       <!-- 独立沉浸电视直播页（仿电视频道 App：进入即满屏播放 + 点击呼出悬浮控条与半透明左侧双栏抽屉） -->
@@ -451,6 +471,8 @@ import { findNextPlayableLineIndex, findPreferredLineIndex, isDirectVideoUrl, no
 import TitleBar from './components/TitleBar.vue';
 import UserLibraryModal from './components/UserLibraryModal.vue';
 import SettingsModal from './components/SettingsModal.vue';
+import CacheManagerModal from './components/CacheManagerModal.vue';
+import { DownloadCacheService } from './services/downloadCacheService';
 import { TvRemoteService } from './services/tvRemoteService';
 import { useTvRemote } from './composables/useTvRemote';
 import { lockLandscape, unlockOrientation, setImmersive } from './services/screenOrientation';
@@ -567,6 +589,45 @@ const showLibraryModal = ref(false);
 const libraryInitialTab = ref<'favorites' | 'history'>('favorites');
 
 const showSettingsModal = ref(false);
+const showCacheManagerModal = ref(false);
+
+/** 已缓存集数（首页「缓存」入口角标） */
+const cachedDoneCount = computed(
+  () => Object.values(DownloadCacheService.metas.value).filter(m => m.status === 'done').length
+);
+
+/**
+ * 从缓存管理弹窗直接播放已缓存剧集：
+ * 还原最小 VideoDetail（单线路 = 已缓存线路），断网时跳过多源补全零延迟起播，
+ * 在线时后台补全也不影响当前集（播放代次 + epUrl 反查保证线路不错位）。
+ */
+const playCachedEpisode = (meta: {
+  key: string;
+  videoId: string;
+  videoTitle: string;
+  cover?: string;
+  episodeName: string;
+  lineName: string;
+}) => {
+  showCacheManagerModal.value = false;
+  const ep: VideoEpisode = { name: meta.episodeName || '缓存剧集', url: meta.key };
+  const video: VideoDetail = {
+    id: meta.videoId || `cached_${meta.key.slice(-16)}`,
+    title: meta.videoTitle || '缓存视频',
+    cover: meta.cover || '',
+    type: '影视',
+    year: '',
+    area: '',
+    actor: '',
+    director: '',
+    desc: '本地缓存视频 · 离线可播',
+    remarks: '⚡ 已缓存',
+    updateTime: '',
+    lines: [{ sourceName: meta.lineName || '已缓存线路', episodes: [ep] }],
+  };
+  currentNavMode.value = 'vod';
+  void selectVideo(video);
+};
 
 // 沉浸直播页左侧半透明选台抽屉
 const showLiveChannelDrawer = ref(false);
@@ -1709,6 +1770,7 @@ const {
   showSettingsModal,
   showLiveChannelDrawer,
   showVodEpisodeSheet,
+  openCacheManager: () => { showCacheManagerModal.value = true; },
   isElectron,
   filteredLiveChannels,
   currentLiveChannel,
@@ -1763,6 +1825,9 @@ onMounted(() => {
   // 1. 初始化 TV 遥控器状态机与监听
   TvRemoteService.init();
   unregisterTvRemote = setupTvRemoteKeys();
+
+  // 0. 初始化下载缓存服务（安卓：同步原生前台服务任务；桌面：IndexedDB）
+  void DownloadCacheService.init();
 
   // TV 端开机直接进入沉浸全屏直播体验
   if (isTvDevice && currentNavMode.value === 'live') {

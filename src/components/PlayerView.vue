@@ -14,6 +14,9 @@
           <span class="quality-badge" :class="qualityClass">
             {{ currentQualityText }}
           </span>
+          <span class="quality-badge cached-badge" v-if="cachedPlayback" title="此剧集已缓存，可离线播放">
+            ⚡ 已缓存
+          </span>
         </div>
       </div>
       <div class="right-actions">
@@ -90,6 +93,7 @@ import Hls from 'hls.js';
 import DlnaModal from './DlnaModal.vue';
 import { LiveTvService } from '../services/liveTvService';
 import { isHlsStreamUrl } from '../utils/video';
+import { DownloadCacheService } from '../services/downloadCacheService';
 import { lockLandscape, unlockOrientation, setImmersive } from '../services/screenOrientation';
 
 const props = defineProps<{
@@ -118,6 +122,12 @@ const seekTipDirection = ref<'forward' | 'backward'>('forward');
 let seekTipTimer: any = null;
 const showDlnaModal = ref(false);
 const liveRetryCount = ref(0);
+/** 当前剧集是否来自本地缓存（离线可播） */
+const cachedPlayback = ref(false);
+let revokedBlobUrl: string | null = null;
+let initSeq = 0;
+/** 缓存优先 Loader（仅已缓存剧集启用），由 initPlayer 生成、loadHlsStream 注入 Hls 配置 */
+let activeCacheLoaders: Record<string, any> = {};
 
 const isElectronEnv = typeof window !== 'undefined' && Boolean(window.electronAPI);
 const isDevEnv = Boolean(import.meta.env.DEV);
@@ -505,7 +515,7 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
 
     // 精细化调校 Hls.js：稳定缓冲防 404；弱网加大重试退避，避免轻微抖动直接 fatal 触发切线
     hlsInstance = new Hls({
-      enableWorker: !isMobileDevice,
+      enableWorker: !isMobileDevice && Object.keys(activeCacheLoaders).length === 0,
       lowLatencyMode: false, // IPTV 为标准切片流，关闭低延迟以获得最平滑缓冲
       backBufferLength: isLive ? 60 : 30,
       maxBufferLength: isLive ? 40 : 30,
@@ -564,7 +574,8 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
         if (targetUrl !== reqUrl) {
           xhr.open('GET', targetUrl, true);
         }
-      }
+      },
+      ...activeCacheLoaders,
     });
 
     const masterQuery = (rawUrl.includes('?') && !rawUrl.includes('127.0.0.1:')) ? rawUrl.slice(rawUrl.indexOf('?')) : '';
@@ -765,15 +776,61 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
   }
 };
 
+/**
+ * 「缓存优先」hls.js Loader：命中 IndexedDB 的资源直接本地返回，
+ * 未命中透传默认网络 Loader（边下边播场景下已下载分片也走缓存）。
+ * 仅在剧集已完整缓存时启用（需同时关闭 Worker：自定义 Loader 类无法序列化进 Worker）。
+ */
+function createCacheFirstLoaderClass(Base: any): any {
+  return class CacheFirstLoader extends Base {
+    load(context: any, config: any, callbacks: any) {
+      const url: string = context?.url || '';
+      // 键候选：hls.js 传入的可能是相对路径（dev 代理）或绝对地址，下载侧统一存绝对键
+      const candidates = [url];
+      if (url.startsWith('/')) candidates.push(location.origin + url);
+      const tryLoad = async (): Promise<any> => {
+        for (const candidate of candidates) {
+          const rec = await DownloadCacheService.getResource(candidate);
+          if (rec) return rec;
+        }
+        return null;
+      };
+      tryLoad()
+        .then(rec => {
+          if (!rec) {
+            super.load(context, config, callbacks);
+            return;
+          }
+          const len = typeof rec.d === 'string' ? rec.d.length : (rec.d as ArrayBuffer).byteLength;
+          const now = performance.now();
+          const stats = {
+            aborted: false,
+            loaded: len,
+            retry: 0,
+            total: len,
+            chunkCount: 1,
+            bwEstimate: 0,
+            loading: { start: now, first: now, end: now },
+            parsing: { start: now, end: now },
+            buffering: { start: now, first: now, end: now },
+          };
+          callbacks.onSuccess({ url, data: rec.d, code: 200, text: 'cached' }, stats, context, null);
+        })
+        .catch(() => super.load(context, config, callbacks));
+    }
+  };
+}
+
 // 应用内直播 CSS 全屏（区别于 ArtPlayer 原生全屏）
 const isAppFullscreen = () =>
   typeof document !== 'undefined' && Boolean(document.querySelector('.iptv-root-layout.is-tv-fullscreen'));
 
-const initPlayer = (url: string) => {
+const initPlayer = async (url: string) => {
   if (!artRef.value || !url) return;
 
   const targetUrl = sanitizeUrl(url);
   currentSourceUrl = targetUrl;
+  const gen = ++initSeq;
   if (targetUrl !== lastInitUrl) {
     lastInitUrl = targetUrl;
     httpFallbackTried = false;
@@ -784,7 +841,49 @@ const initPlayer = (url: string) => {
   errorMessage.value = '';
   realHeight.value = 0;
   currentQualityText.value = props.isLive ? '连接中...' : '加载中...';
+  cachedPlayback.value = false;
+  if (revokedBlobUrl) {
+    try { URL.revokeObjectURL(revokedBlobUrl); } catch (e) {}
+    revokedBlobUrl = null;
+  }
 
+  // --- 缓存回放解析 ---
+  // 安卓原生：已缓存剧集直接换成本地 HTTP 地址（127.0.0.1），彻底离线可播；
+  // 桌面/开发：MP4 命中缓存换 Blob URL；HLS 命中缓存时挂「缓存优先 Loader」。
+  let playUrl = targetUrl;
+  let cacheLoaders: Record<string, any> = {};
+  if (!props.isLive) {
+    try {
+      if (DownloadCacheService.isCached(targetUrl)) {
+        const localUrl = await DownloadCacheService.getLocalPlayUrl(targetUrl);
+        if (localUrl) {
+          playUrl = localUrl;
+          cachedPlayback.value = true;
+        } else if (!isHlsStreamUrl(targetUrl, false)) {
+          const blobUrl = await DownloadCacheService.getMp4BlobUrl(targetUrl);
+          if (blobUrl) {
+            playUrl = blobUrl;
+            revokedBlobUrl = blobUrl;
+            cachedPlayback.value = true;
+          }
+        } else {
+          const LoaderClass = createCacheFirstLoaderClass((Hls as any).DefaultConfig.loader);
+          // 覆盖默认 loader：清单/分片/密钥统一缓存优先（XhrLoader 基类透传 responseType）
+          cacheLoaders = {
+            enableWorker: false,
+            loader: LoaderClass,
+          };
+          cachedPlayback.value = true;
+        }
+      }
+    } catch (e) {
+      // 缓存解析失败不影响正常网络播放
+    }
+  }
+  // 快速切集时 await 期间已有新的初始化请求，丢弃本次
+  if (gen !== initSeq) return;
+
+  activeCacheLoaders = cacheLoaders;
   armStartupWatchdog();
 
   try {
@@ -793,7 +892,7 @@ const initPlayer = (url: string) => {
 
     const option: any = {
       container: artRef.value,
-      url: targetUrl,
+      url: playUrl,
       type: isHlsSource ? 'm3u8' : '',
       title: `${props.title} ${props.epName || ''}`,
       autoplay: true,
@@ -1315,6 +1414,12 @@ defineExpose({
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.cached-badge {
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.35);
 }
 
 .badge-fhd {
