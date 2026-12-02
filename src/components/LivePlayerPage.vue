@@ -1455,8 +1455,51 @@ onBeforeUnmount(() => {
     padding: 0;
   }
 
+  .iptv-standby-content h2 {
+    font-size: 18px;
+  }
+
+  .iptv-standby-content p {
+    font-size: 12.5px;
+  }
+
+  .iptv-play-first-btn,
+  .standby-back-btn {
+    height: 36px;
+    font-size: 12.5px;
+    padding: 0 15px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .live-drawer-cats {
-    width: 92px;
+    width: 82px;
+  }
+
+  .iptv-cat-pill {
+    font-size: 11.5px;
+    padding: 8px 6px;
+  }
+
+  .iptv-channel-item {
+    padding: 8px;
+    gap: 7px;
+  }
+
+  .iptv-item-name {
+    font-size: 12.5px;
+  }
+}
+
+@media (max-width: 400px) {
+  .live-drawer-trigger-btn,
+  .live-step-btn {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 11.5px;
+    gap: 5px;
   }
 }
 </style>

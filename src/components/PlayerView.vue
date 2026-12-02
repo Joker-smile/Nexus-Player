@@ -1601,6 +1601,8 @@ defineExpose({
   border-radius: 20px;
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -1688,6 +1690,37 @@ defineExpose({
 }
 
 @media (max-width: 600px) {
+  .error-box {
+    width: calc(100% - 28px);
+    max-width: none;
+    padding: 16px 14px;
+  }
+
+  .error-icon {
+    font-size: 26px;
+    margin-bottom: 8px;
+  }
+
+  .error-msg {
+    font-size: 12.5px;
+    margin-bottom: 12px;
+  }
+
+  .retry-btn {
+    padding: 7px 14px;
+    font-size: 12px;
+  }
+
+  .resume-tip-banner {
+    top: 10px;
+    max-width: calc(100% - 24px);
+    padding: 6px 14px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .seek-tip-banner {
     padding: 10px 18px;
     font-size: 14px;

@@ -1140,6 +1140,7 @@ watch(() => props.videoUrl, () => {
 
 .episodes-grid button {
   position: relative;
+  min-width: 0;
   height: 34px;
   min-height: 34px;
   display: flex;
@@ -1395,6 +1396,7 @@ watch(() => props.videoUrl, () => {
   display: flex;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
 }
 
 .vod-ep-sheet-title h3 {
@@ -1431,6 +1433,7 @@ watch(() => props.videoUrl, () => {
 
 .vod-sheet-ep-btn {
   position: relative;
+  min-width: 0;
   height: 40px;
   padding: 0 8px;
   border-radius: 9px;
@@ -1438,6 +1441,9 @@ watch(() => props.videoUrl, () => {
   border: 1px solid rgba(255, 255, 255, 0.08);
   color: #d1d5db;
   font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1530,49 +1536,78 @@ watch(() => props.videoUrl, () => {
     top: max(10px, env(safe-area-inset-top, 10px));
     left: 10px;
     z-index: 35;
-    height: 30px;
-    padding: 0 11px 0 8px;
+    height: 28px;
+    padding: 0 10px 0 7px;
     border-radius: 999px;
-    background: rgba(12, 12, 16, 0.56);
+    background: rgba(12, 12, 16, 0.58);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     border: 1px solid rgba(255, 255, 255, 0.16);
     color: #fff;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
   }
 
   .float-back-arrow {
-    font-size: 17px;
+    font-size: 16px;
     line-height: 1;
     margin-top: -1px;
   }
 
   /* 下方详情流动区 */
   .vod-detail-panel {
-    padding: 12px 12px 4px;
-    gap: 12px;
+    padding: 10px 12px 4px;
+    gap: 10px;
     height: auto !important;
     overflow: visible !important;
   }
 
   .vod-detail-panel .video-meta {
-    padding: 13px 14px;
-    border-radius: 12px;
+    padding: 11px 12px;
+    border-radius: 10px;
     background: rgba(255, 255, 255, 0.032);
   }
 
+  .vod-detail-panel .meta-header {
+    margin-bottom: 6px;
+  }
+
   .vod-detail-panel .meta-title-box h2 {
-    font-size: 17.5px;
-    line-height: 1.35;
+    font-size: 15.5px;
+    line-height: 1.32;
     white-space: normal;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
   }
 
-  /* 腾讯视频风格单行等宽图标+文字快捷操作条（绝不折行成孤立按钮） */
+  .vod-detail-panel .playing-ep-badge {
+    font-size: 11px;
+    padding: 2px 8px;
+  }
+
+  .vod-detail-panel .tags {
+    gap: 5px;
+    margin-bottom: 6px;
+  }
+
+  .vod-detail-panel .tag {
+    font-size: 10.5px;
+    padding: 1px 7px;
+  }
+
+  .vod-detail-panel .cast-line {
+    font-size: 11px;
+    margin-bottom: 4px;
+  }
+
+  .vod-detail-panel .desc {
+    font-size: 11.5px;
+  }
+
+  /* 腾讯视频风格单行等宽图标+文字快捷操作条 */
   .vod-mobile-actions {
     display: flex;
     align-items: stretch;
@@ -1586,14 +1621,14 @@ watch(() => props.videoUrl, () => {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    min-height: 54px;
-    padding: 7px 4px;
-    border-radius: 12px;
+    gap: 3px;
+    min-height: 48px;
+    padding: 6px 4px;
+    border-radius: 10px;
     background: rgba(255, 255, 255, 0.05);
     border: 1px solid rgba(255, 255, 255, 0.07);
     color: #e5e7eb;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 500;
     line-height: 1.2;
     white-space: nowrap;
@@ -1619,14 +1654,20 @@ watch(() => props.videoUrl, () => {
   }
 
   .chip-icon {
-    font-size: 16px;
+    font-size: 15px;
     line-height: 1;
   }
 
-  /* 移动端播放线路改单行横向滚动，避免多线路挤占首屏高度 */
+  /* 移动端播放线路改单行横向滚动 */
+  .vod-detail-panel .line-selector label {
+    font-size: 11.5px;
+    margin-bottom: 5px;
+  }
+
   .vod-detail-panel .line-tabs {
     flex-wrap: nowrap;
     overflow-x: auto;
+    gap: 6px;
     padding-bottom: 2px;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
@@ -1639,39 +1680,51 @@ watch(() => props.videoUrl, () => {
   .vod-detail-panel .line-tabs button {
     flex-shrink: 0;
     border-radius: 999px;
-    padding: 6px 13px;
+    padding: 5px 12px;
+    font-size: 11.5px;
   }
 
   /* 横向滑动选集条 */
   .vod-mobile-episodes {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     background: rgba(255, 255, 255, 0.032);
     border: 1px solid rgba(255, 255, 255, 0.07);
-    border-radius: 12px;
-    padding: 12px;
+    border-radius: 10px;
+    padding: 10px 11px;
+  }
+
+  .vod-mobile-episodes .ep-header {
+    margin-bottom: 0;
+  }
+
+  .vod-mobile-episodes .ep-header h3 {
+    font-size: 13.5px;
   }
 
   .vod-mobile-ep-actions {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-shrink: 0;
   }
 
   .vod-all-eps-btn {
     background: transparent;
     border: none;
     color: #e0bc7a;
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
     cursor: pointer;
     padding: 2px 4px;
   }
 
   .vod-ep-rail {
     display: flex;
-    gap: 8px;
+    gap: 7px;
     overflow-x: auto;
     padding-bottom: 2px;
     -webkit-overflow-scrolling: touch;
@@ -1685,20 +1738,20 @@ watch(() => props.videoUrl, () => {
   .vod-ep-rail-card {
     position: relative;
     flex: 0 0 auto;
-    min-width: 78px;
-    max-width: 152px;
-    height: 46px;
-    padding: 0 13px;
-    border-radius: 10px;
+    min-width: 68px;
+    max-width: 144px;
+    height: 38px;
+    padding: 0 11px;
+    border-radius: 8px;
     background: rgba(255, 255, 255, 0.05);
     border: 1px solid rgba(255, 255, 255, 0.08);
     color: #d6dae2;
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 5px;
+    gap: 4px;
     cursor: pointer;
     white-space: nowrap;
   }
@@ -1711,7 +1764,7 @@ watch(() => props.videoUrl, () => {
   }
 
   .rail-playing-dot {
-    font-size: 10px;
+    font-size: 9.5px;
     color: #e0bc7a;
   }
 
@@ -1722,31 +1775,113 @@ watch(() => props.videoUrl, () => {
 
   .vod-ep-sheet {
     max-width: 100%;
-    border-radius: 20px 20px 0 0;
+    border-radius: 18px 18px 0 0;
+    padding: 14px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .vod-ep-sheet-title h3 {
+    font-size: 15px;
+  }
+
+  .vod-sheet-ep-btn {
+    height: 36px;
+    font-size: 12px;
   }
 
   .vod-related-section {
-    padding: 4px 0 28px;
+    padding: 2px 0 24px;
+    gap: 10px;
+  }
+
+  .vod-related-header {
+    gap: 4px 10px;
   }
 
   .vod-related-header h3 {
-    font-size: 16px;
+    font-size: 15px;
+  }
+
+  .vod-related-sub {
+    font-size: 11px;
   }
 
   .vod-related-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 11px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px 9px;
+  }
+
+  .vod-related-card .cover-wrapper {
+    border-radius: 8px;
+  }
+
+  .vod-related-card .ep-badge,
+  .vod-related-card .type-badge {
+    bottom: 4px;
+    right: 6px;
+    left: 6px;
+    font-size: 10px;
+  }
+
+  .vod-related-card .card-info {
+    padding: 5px 1px 0;
+  }
+
+  .vod-related-card .title {
+    font-size: 12.5px;
+  }
+
+  .vod-related-card .card-meta {
+    display: none;
   }
 }
 
 @media (max-width: 540px) {
+  .vod-stage-card {
+    margin: 0 -10px 12px !important;
+  }
+
+  .vod-detail-panel {
+    padding: 10px 10px 4px;
+  }
+
   .vod-related-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 11px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 8px;
+  }
+
+  .vod-related-card .play-icon-circle {
+    width: 34px;
+    height: 34px;
+    font-size: 13px;
+  }
+
+  .vod-related-card .ep-badge,
+  .vod-related-card .type-badge {
+    bottom: 4px;
+    right: 5px;
+    left: 5px;
+    font-size: 10px;
+  }
+
+  .vod-related-card .title {
+    font-size: 12px;
+    line-height: 1.3;
   }
 }
 
 @media (min-width: 901px) and (max-width: 1280px) {
+  .vod-page-topbar {
+    height: 48px;
+    padding: 0 12px;
+  }
+
+  .vod-topbar-back,
+  .vod-topbar-btn {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
   .active-player-section {
     grid-template-columns: minmax(0, 1fr) clamp(260px, 28vw, 310px);
     height: calc(100vh - 108px);
@@ -1802,6 +1937,8 @@ watch(() => props.videoUrl, () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   font-size: 12px;
   color: var(--text-muted);
   margin-bottom: 12px;
@@ -1976,6 +2113,7 @@ watch(() => props.videoUrl, () => {
 .cs-selected {
   font-size: 12.5px;
   color: #cfd3da;
+  white-space: nowrap;
 }
 
 .cs-selected b {
@@ -2031,9 +2169,14 @@ watch(() => props.videoUrl, () => {
 
 .vod-action-chip .chip-dl-badge {
   position: absolute;
-  top: 4px;
-  right: 5px;
+  top: 3px;
+  right: 4px;
   margin-left: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 14px;
 }
 
 .vod-action-chip {
@@ -2048,18 +2191,41 @@ watch(() => props.videoUrl, () => {
   .cache-sheet {
     width: 100%;
     max-height: 78vh;
-    border-radius: 20px 20px 0 0;
-    padding: 16px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+    border-radius: 18px 18px 0 0;
+    padding: 14px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .cache-sheet-head h4 {
+    font-size: 15px;
+  }
+
+  .cache-sheet-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .cache-ep-cell {
+    height: 38px;
+    padding: 0 7px;
+    font-size: 11.5px;
+    gap: 5px;
   }
 
   .cache-sheet-footer {
     flex-wrap: wrap;
     gap: 8px;
+    padding-top: 10px;
+  }
+
+  .cs-actions {
+    gap: 6px;
   }
 
   .cache-btn {
-    padding: 7px 12px;
-    font-size: 12px;
+    padding: 6px 11px;
+    font-size: 11.5px;
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 }
 </style>

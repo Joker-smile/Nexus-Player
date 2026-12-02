@@ -574,9 +574,11 @@ export function useTvRemote(ctx: TvRemoteContext) {
   const setupTvRemoteKeys = (): (() => void) => {
     const onPointerDown = () => {
       clearSpatialFocus();
-      if (!TvRemoteService.isTvDevice()) {
-        isTvFocusActive.value = false;
-      }
+      // 触摸/鼠标操作时一律隐藏遥控焦点框：
+      // 模拟器/部分盒子会被误判为 TV 设备，若不隐藏，点第 1 集后
+      // 遥控焦点仍停在第 2 集，看起来像「两集同时被选中」。
+      // 之后只要按遥控方向键，焦点框会重新出现（见下方 onKey）。
+      isTvFocusActive.value = false;
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('pointerdown', onPointerDown, { passive: true });

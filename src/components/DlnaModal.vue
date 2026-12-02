@@ -156,6 +156,8 @@ const close = () => {
   padding: 6px 12px;
   border-radius: 12px;
   font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .refresh-btn:disabled {
@@ -220,6 +222,7 @@ const close = () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 16px;
   background: rgba(255, 255, 255, 0.05);
   border-radius: 16px;
@@ -236,15 +239,21 @@ const close = () => {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex: 1;
+  min-width: 0;
 }
 
 .device-icon {
   font-size: 24px;
+  flex-shrink: 0;
 }
 
 .device-name {
   font-weight: 600;
   font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .cast-btn {
@@ -254,5 +263,29 @@ const close = () => {
   border-radius: 20px;
   font-weight: 600;
   font-size: 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 600px) {
+  .modal-overlay {
+    padding: 12px;
+  }
+
+  .modal-header {
+    padding: 14px 16px;
+  }
+
+  .modal-body {
+    padding: 14px 16px;
+  }
+
+  .device-item {
+    padding: 12px;
+  }
+
+  .device-name {
+    font-size: 14px;
+  }
 }
 </style>

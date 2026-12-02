@@ -225,6 +225,8 @@ const saveSettings = () => {
   border: none;
   padding: 8px 12px;
   border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -242,6 +244,8 @@ const saveSettings = () => {
   padding: 10px 16px;
   border-radius: var(--radius-md);
   font-weight: bold;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   border: none;
   transition: all 0.2s;
@@ -277,6 +281,7 @@ const saveSettings = () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   margin-top: 16px;
   padding-top: 14px;
@@ -296,6 +301,8 @@ const saveSettings = () => {
   color: #d6a54c;
   font-size: 0.82rem;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.2s, border-color 0.2s;
 }
@@ -366,6 +373,20 @@ const saveSettings = () => {
   .reset-btn,
   .save-btn {
     flex: 1 1 calc(50% - 4px);
+    text-align: center;
+  }
+
+  .about-footer {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .app-version {
+    flex: 1 1 100%;
+  }
+
+  .update-btn {
+    flex: 1;
     text-align: center;
   }
 }

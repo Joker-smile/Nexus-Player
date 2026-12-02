@@ -541,61 +541,70 @@
 
 .video-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
+  gap: 18px 14px;
 }
 
 .video-card {
-  border-radius: var(--radius-md);
-  overflow: hidden;
+  border-radius: 10px;
+  background: transparent;
+  border: none;
+  overflow: visible;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: transform 0.25s ease;
   display: flex;
   flex-direction: column;
   content-visibility: auto;
-  contain-intrinsic-size: auto 340px;
+  contain-intrinsic-size: auto 260px;
 }
 
 .video-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
-  border-color: rgba(200, 147, 60, 0.35);
+  transform: translateY(-3px);
 }
 
 .cover-wrapper {
   position: relative;
   aspect-ratio: 3 / 4;
+  border-radius: 10px;
   overflow: hidden;
-  background: #1f2022;
+  background: #1b1c20;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.32);
+  transition: box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
+.video-card:hover .cover-wrapper {
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
+  border-color: rgba(200, 147, 60, 0.45);
 }
 
 .cover-wrapper img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform 0.4s ease;
+  transition: transform 0.35s ease;
 }
 
 .video-card:hover .cover-wrapper img {
-  transform: scale(1.06);
+  transform: scale(1.05);
 }
 
 .cover-vignette {
   position: absolute;
   inset: 0;
-  background: linear-gradient(to top, rgba(14, 14, 16, 0.88) 0%, rgba(14, 14, 16, 0.15) 45%, transparent 70%);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.24) 26%, transparent 52%);
   pointer-events: none;
 }
 
 .cover-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.3);
   display: flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transition: opacity 0.25s ease;
+  transition: opacity 0.22s ease;
 }
 
 .video-card:hover .cover-overlay {
@@ -603,12 +612,12 @@
 }
 
 .play-icon-circle {
-  width: 46px;
-  height: 46px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   background: rgba(200, 147, 60, 0.92);
   color: #141414;
-  font-size: 18px;
+  font-size: 16px;
   padding-left: 3px;
   display: flex;
   align-items: center;
@@ -624,32 +633,36 @@
 
 .ep-badge, .type-badge {
   position: absolute;
-  bottom: 8px;
-  right: 8px;
-  max-width: calc(100% - 16px);
+  bottom: 5px;
+  right: 7px;
+  left: 7px;
+  text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  font-weight: 600;
-  background: rgba(16, 16, 18, 0.84);
-  color: #e6c27a;
-  padding: 2px 8px;
-  border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(6px);
+  font-weight: 500;
+  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.94);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
+  background: transparent;
+  padding: 0;
+  border: none;
+  pointer-events: none;
 }
 
 .card-info {
-  padding: 10px 12px 12px;
+  padding: 6px 2px 2px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 2px;
 }
 
 .card-info .title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: #eceef2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -737,42 +750,38 @@
 
 .skeleton-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
+  gap: 18px 14px;
 }
 
 .skeleton-card {
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  height: 320px;
+  border-radius: 10px;
+  overflow: visible;
   display: flex;
   flex-direction: column;
 }
 
 .skeleton-cover {
-  flex: 1;
+  aspect-ratio: 3 / 4;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.05);
 }
 
 .skeleton-info {
-  padding: 12px;
+  padding: 6px 2px 2px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .skeleton-line {
-  height: 14px;
+  height: 13px;
   background: rgba(255, 255, 255, 0.05);
   border-radius: 4px;
 }
 
 .skeleton-title {
-  width: 70%;
-}
-
-.skeleton-sub {
-  width: 40%;
+  width: 78%;
 }
 
 .shimmer {
@@ -922,9 +931,10 @@
     padding: 0 18px 32px;
   }
 
-  .video-grid {
-    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-    gap: 16px;
+  .video-grid,
+  .skeleton-grid {
+    grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+    gap: 16px 12px;
   }
 }
 
@@ -1084,48 +1094,128 @@
     padding: 0 12px 28px;
   }
 
-  .video-grid {
+  .video-grid,
+  .skeleton-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
+    gap: 14px 10px;
   }
 
   .video-card {
-    border-radius: 10px;
+    border-radius: 8px;
+  }
+
+  .cover-wrapper,
+  .skeleton-cover {
+    border-radius: 8px;
+  }
+
+  .ep-badge,
+  .type-badge {
+    bottom: 4px;
+    right: 6px;
+    left: 6px;
+    font-size: 10.5px;
   }
 
   .card-info {
-    padding: 8px 9px 10px;
-    gap: 4px;
+    padding: 5px 1px 1px;
+    gap: 2px;
   }
 
   .card-info .title {
-    font-size: 13px;
-    font-weight: 600;
-    color: #f3f4f6;
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.32;
+    color: #eceef2;
   }
 
   .card-meta {
-    font-size: 11px;
+    display: none;
   }
 
   .section-title-bar h2 {
-    font-size: 16px;
+    font-size: 15px;
+  }
+
+  .result-count {
+    font-size: 11px;
   }
 }
 
-/* 📱 折叠屏 / 小平板竖屏适配 (541px - 760px)：3 列大气海报 */
+/* 📱 折叠屏 / 小平板竖屏适配 (541px - 760px)：4 列紧凑海报 */
 @media (min-width: 541px) and (max-width: 760px) {
-  .video-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
+  .video-grid,
+  .skeleton-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px 9px;
   }
 }
 
-/* 📱 手机端 (<= 540px)：强制标准 2 列海报，封面与字体比例更接近腾讯视频 App */
+/* 📱 手机端 (<= 540px)：标准 3 列紧凑竖版海报 + 单行精简片名 */
 @media (max-width: 540px) {
-  .video-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 11px;
+  .app-body {
+    padding: 0 10px 24px;
+  }
+
+  .video-grid,
+  .skeleton-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 8px;
+  }
+
+  .cover-wrapper,
+  .skeleton-cover {
+    border-radius: 8px;
+  }
+
+  .play-icon-circle {
+    width: 34px;
+    height: 34px;
+    font-size: 13px;
+  }
+
+  .ep-badge,
+  .type-badge {
+    bottom: 4px;
+    right: 5px;
+    left: 5px;
+    font-size: 10px;
+  }
+
+  .card-info {
+    padding: 5px 1px 0;
+  }
+
+  .card-info .title {
+    font-size: 12px;
+    line-height: 1.3;
+  }
+
+  .empty-state {
+    padding: 36px 16px;
+  }
+
+  .empty-icon {
+    font-size: 36px;
+    margin-bottom: 8px;
+  }
+
+  .empty-state h3 {
+    font-size: 15px;
+  }
+
+  .empty-state p {
+    font-size: 12.5px;
+  }
+
+  .auto-load-bar {
+    margin-top: 18px;
+    padding: 12px 8px;
+  }
+
+  .auto-load-spinner,
+  .auto-load-tip {
+    font-size: 11.5px;
   }
 }
 
@@ -1681,11 +1771,15 @@
 }
 
 .video-card.is-tv-focused {
-  outline: 4px solid #c8933c !important;
-  box-shadow: 0 0 35px rgba(200, 147, 60, 0.75), 0 16px 40px rgba(0, 0, 0, 0.85);
-  transform: scale(1.06) translateY(-8px) !important;
-  border-color: rgba(200, 147, 60, 0.9) !important;
+  outline: none !important;
+  transform: scale(1.04) translateY(-4px) !important;
   z-index: 20;
+}
+
+.video-card.is-tv-focused .cover-wrapper {
+  outline: 3px solid #c8933c !important;
+  box-shadow: 0 0 28px rgba(200, 147, 60, 0.72), 0 14px 32px rgba(0, 0, 0, 0.85);
+  border-color: rgba(200, 147, 60, 0.95) !important;
   animation: tvFocusPulse 2s ease-in-out infinite;
 }
 
@@ -2114,6 +2208,8 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 99999;
+  max-width: calc(100vw - 24px);
+  text-align: center;
   background: rgba(20, 20, 20, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
@@ -3002,9 +3098,51 @@
     font-size: 12.5px;
   }
 
+  .continue-watch-section {
+    margin-bottom: 16px;
+  }
+
+  .rail-header {
+    margin-bottom: 8px;
+  }
+
+  .rail-header h3 {
+    font-size: 14px;
+  }
+
+  .rail-more-btn {
+    font-size: 11.5px;
+  }
+
+  .continue-rail {
+    gap: 9px;
+  }
+
   .continue-card {
-    flex: 0 0 162px;
-    border-radius: 10px;
+    flex: 0 0 140px;
+    border-radius: 9px;
+  }
+
+  .continue-info {
+    padding: 6px 8px;
+  }
+
+  .continue-title {
+    font-size: 12px;
+  }
+
+  .continue-sub {
+    font-size: 10.5px;
+  }
+
+  .catalog-toolbar {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .vod-cat-pill {
+    padding: 5px 12px;
+    font-size: 11.5px;
   }
 
   .iptv-current-logo {
@@ -3020,62 +3158,62 @@
 
 @media (max-width: 540px) {
   .home-hero-banner {
-    min-height: 172px;
-    margin-bottom: 16px;
-    border-radius: 14px;
+    min-height: 152px;
+    margin-bottom: 14px;
+    border-radius: 12px;
   }
 
   .hero-inner {
-    padding: 14px 14px 10px;
-    gap: 12px;
+    padding: 12px 12px 9px;
+    gap: 10px;
     align-items: center;
   }
 
   .hero-copy {
-    gap: 6px;
+    gap: 5px;
   }
 
   .hero-poster-showcase {
     display: block;
-    width: 86px;
-    border-radius: 9px;
+    width: 76px;
+    border-radius: 8px;
     margin-top: 0;
     flex-shrink: 0;
   }
 
   .hero-badges {
     gap: 5px;
-    margin-bottom: 2px;
+    margin-bottom: 1px;
   }
 
   .hero-tag-hot,
   .hero-tag-meta {
-    font-size: 10px;
-    padding: 2px 7px;
+    font-size: 9.5px;
+    padding: 1px 6px;
   }
 
   .hero-title {
-    font-size: 16px;
-    line-height: 1.3;
+    font-size: 15px;
+    line-height: 1.28;
     margin-bottom: 0;
   }
 
   .hero-desc {
-    font-size: 11.5px;
-    line-height: 1.45;
-    margin-bottom: 2px;
+    font-size: 11px;
+    line-height: 1.4;
+    margin-bottom: 1px;
   }
 
   .hero-actions {
-    gap: 8px;
+    gap: 7px;
     margin-top: 2px;
   }
 
   .hero-play-btn,
   .hero-fav-btn {
-    height: 32px;
-    padding: 0 13px;
-    font-size: 12px;
+    height: 30px;
+    padding: 0 12px;
+    font-size: 11.5px;
   }
 
   .hero-controls {

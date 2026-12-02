@@ -9,23 +9,27 @@
         <p class="cache-sub">已缓存剧集可离线播放 · 安卓端退出页面后仍在后台继续下载</p>
 
         <div class="cache-summary">
-          <span><b>{{ groups.length }}</b> 部影片</span>
-          <span><b>{{ doneCount }}</b> 集已缓存</span>
-          <span>占用 <b>{{ formatBytes(totalBytes) }}</b></span>
-          <span v-if="activeCount > 0" class="cache-summary-progress">
-            ↓ {{ activeCount }} 集缓存中 · {{ activeProgress }}%
-          </span>
-          <button
-            v-if="DownloadCacheService.hasActiveTask()"
-            class="cache-clear-all pause-all"
-            @click="onPauseAll"
-          >全部暂停</button>
-          <button
-            v-else-if="resumableCount > 0"
-            class="cache-clear-all resume-all"
-            @click="onResumeAll"
-          >全部开始</button>
-          <button class="cache-clear-all" @click="onClearAll" :disabled="groups.length === 0">清空全部</button>
+          <div class="cache-summary-stats">
+            <span><b>{{ groups.length }}</b> 部影片</span>
+            <span><b>{{ doneCount }}</b> 集已缓存</span>
+            <span>占用 <b>{{ formatBytes(totalBytes) }}</b></span>
+            <span v-if="activeCount > 0" class="cache-summary-progress">
+              ↓ {{ activeCount }} 集缓存中 · {{ activeProgress }}%
+            </span>
+          </div>
+          <div class="cache-summary-actions">
+            <button
+              v-if="DownloadCacheService.hasActiveTask()"
+              class="cache-clear-all pause-all"
+              @click="onPauseAll"
+            >全部暂停</button>
+            <button
+              v-else-if="resumableCount > 0"
+              class="cache-clear-all resume-all"
+              @click="onResumeAll"
+            >全部开始</button>
+            <button class="cache-clear-all" @click="onClearAll" :disabled="groups.length === 0">清空全部</button>
+          </div>
         </div>
 
         <div class="cache-list" v-if="groups.length > 0">
@@ -410,7 +414,9 @@ const onPlay = (m: CachedEpisodeMeta) => {
 .cache-summary {
   display: flex;
   align-items: center;
-  gap: 14px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   font-size: 12.5px;
   color: #cfd3da;
   padding: 10px 14px;
@@ -419,14 +425,35 @@ const onPlay = (m: CachedEpisodeMeta) => {
   margin-bottom: 12px;
 }
 
+.cache-summary-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  flex: 1;
+  min-width: 0;
+}
+
+.cache-summary-stats span {
+  white-space: nowrap;
+}
+
+.cache-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .cache-clear-all {
-  margin-left: auto;
   background: rgba(239, 68, 68, 0.14);
   color: #f87171;
   border: 1px solid rgba(239, 68, 68, 0.4);
   padding: 5px 12px;
   border-radius: 999px;
   font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -531,12 +558,15 @@ const onPlay = (m: CachedEpisodeMeta) => {
 /* ---- 详情头 ---- */
 .cache-back {
   align-self: flex-start;
+  flex-shrink: 0;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: #cfd4dc;
   font-size: 12px;
   padding: 4px 12px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   margin-bottom: 10px;
 }
@@ -551,6 +581,12 @@ const onPlay = (m: CachedEpisodeMeta) => {
   gap: 14px;
   align-items: center;
   margin-bottom: 12px;
+  flex-shrink: 0;
+}
+
+.cache-detail-info {
+  flex: 1;
+  min-width: 0;
 }
 
 .cache-detail-cover {
@@ -571,6 +607,8 @@ const onPlay = (m: CachedEpisodeMeta) => {
   margin: 0;
   font-size: 12px;
   color: var(--text-muted);
+  line-height: 1.55;
+  word-break: break-word;
 }
 
 /* ---- 剧集行 ---- */
@@ -592,7 +630,8 @@ const onPlay = (m: CachedEpisodeMeta) => {
 .cache-item-title {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   min-width: 0;
 }
 
@@ -607,11 +646,13 @@ const onPlay = (m: CachedEpisodeMeta) => {
 .ci-ep {
   font-size: 12px;
   color: #d6a54c;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
 .ci-status {
   font-size: 11.5px;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
@@ -749,10 +790,34 @@ const onPlay = (m: CachedEpisodeMeta) => {
   border-radius: 999px;
   font-weight: 700;
   font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
 @media (max-width: 680px) {
+  .modal-content {
+    width: 95vw;
+    max-height: 88vh;
+    padding: 16px 14px;
+  }
+
+  .cache-summary {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 10px 12px;
+  }
+
+  .cache-summary-actions {
+    width: 100%;
+  }
+
+  .cache-summary-actions .cache-clear-all {
+    flex: 1;
+    text-align: center;
+  }
+
   .cache-item {
     flex-direction: column;
     align-items: stretch;

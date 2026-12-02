@@ -376,11 +376,10 @@
 
           <!-- 扫光骨架图网格 -->
           <div class="skeleton-grid">
-            <div v-for="i in 10" :key="i" class="skeleton-card glass-panel">
+            <div v-for="i in 12" :key="i" class="skeleton-card">
               <div class="skeleton-cover shimmer"></div>
               <div class="skeleton-info">
                 <div class="skeleton-line skeleton-title shimmer"></div>
-                <div class="skeleton-line skeleton-sub shimmer"></div>
               </div>
             </div>
           </div>
@@ -394,7 +393,7 @@
           <div
             v-for="(item, vIdx) in displayedVideoList"
             :key="item.id"
-            class="video-card glass-panel"
+            class="video-card"
             :class="{ 'is-tv-focused': isTvFocusActive && currentNavMode === 'vod' && !activeVideo && vodFocusArea === 'grid' && focusedVodIndex === vIdx }"
             @click="selectVideo(item)"
           >

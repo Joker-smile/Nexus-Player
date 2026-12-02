@@ -544,12 +544,15 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
 .history-title {
   font-size: 15px;
   font-weight: 700;
   cursor: pointer;
+  flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -562,11 +565,14 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
 .time-tag {
   font-size: 11px;
   color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .history-ep-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin: 4px 0;
 }
@@ -578,11 +584,13 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
   background: rgba(200, 147, 60, 0.15);
   padding: 2px 8px;
   border-radius: 4px;
+  white-space: nowrap;
 }
 
 .source-tag {
   font-size: 11px;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .progress-bar-container {
@@ -608,6 +616,7 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
 
 .progress-text {
   font-size: 11px;
+  line-height: 1.4;
   color: var(--text-muted);
 }
 
@@ -647,24 +656,46 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
   .modal-overlay {
     padding: 10px;
   }
-  
+
   .modal-container {
-    height: 95vh;
-    max-height: 95vh;
+    height: 88vh;
+    max-height: 88vh;
+    border-radius: 16px;
   }
 
   .modal-header {
-    padding: 12px 10px;
-    flex-wrap: wrap;
-    gap: 12px;
+    padding: 10px 12px;
+    flex-wrap: nowrap;
+    gap: 8px;
   }
-  
+
+  .tab-controls {
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .tab-btn {
+    padding: 6px 10px;
+    font-size: 12.5px;
+    gap: 4px;
+  }
+
+  .clear-btn {
+    padding: 5px 10px;
+    font-size: 11.5px;
+  }
+
   .modal-body {
     padding: 12px;
   }
 
   .library-grid {
     grid-template-columns: 1fr;
+  }
+
+  .card-cover-box {
+    width: 72px;
+    height: 100px;
   }
 
   .history-footer {
