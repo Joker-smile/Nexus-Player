@@ -1,7 +1,7 @@
 <template>
   <div class="player-container">
-    <!-- 顶部播放栏 (点播时显示，直播由 TV OSD 取代以获得 100% 全屏视觉) -->
-    <div v-if="!isLive" class="player-header">
+    <!-- 顶部播放栏 (点播独立页外层自管顶栏或直播全屏时可隐藏) -->
+    <div v-if="!isLive && !hideHeader" class="player-header">
       <div class="left-actions">
         <button class="back-btn" @click="$emit('close')" title="返回列表 (Esc)">
           ← 返回
@@ -25,7 +25,7 @@
     </div>
 
     <!-- 播放器主体 -->
-    <div class="player-body">
+    <div class="player-body" :class="{ 'no-header': isLive || hideHeader }">
       <!-- 错误/超时加载提示遮罩 -->
       <div v-if="errorMessage" class="player-error-mask">
         <div class="error-box glass-panel">
@@ -101,6 +101,7 @@ const props = defineProps<{
   reloadSeq?: number;
   initialTime?: number;
   isLive?: boolean;
+  hideHeader?: boolean;
   liveCodec?: string;
   externalError?: string;
 }>();
@@ -832,7 +833,7 @@ const initPlayer = (url: string) => {
                  </div>`,
           style: {
             position: 'absolute',
-            top: '15px',
+            top: props.isLive ? '62px' : '15px',
             right: '15px',
             zIndex: 99
           },
@@ -1136,6 +1137,15 @@ onBeforeUnmount(() => {
     unlockOrientation();
   }
 });
+
+defineExpose({
+  openDlna: () => {
+    if (instance) {
+      instance.pause();
+    }
+    showDlnaModal.value = true;
+  },
+});
 </script>
 
 <style scoped>
@@ -1357,6 +1367,10 @@ onBeforeUnmount(() => {
   height: calc(100% - 44px);
   min-height: 0;
   position: relative;
+}
+
+.player-body.no-header {
+  height: 100%;
 }
 
 .artplayer-app {

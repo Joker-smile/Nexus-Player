@@ -257,6 +257,12 @@
   padding: 0 24px 40px;
 }
 
+.app-body.is-live-viewport {
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
 /* 嵌入式播放器界面 */
 .active-player-section {
   display: grid;

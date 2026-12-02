@@ -1,10 +1,13 @@
 <template>
-  <div class="app-window" :class="{ 'is-electron': isElectron, 'mobile-sheet-open': showMobileLiveSheet }">
+  <div class="app-window" :class="{ 'is-electron': isElectron, 'mobile-sheet-open': showLiveChannelDrawer }">
     <!-- 1. 原生桌面无边框标题栏与窗口控制条 (仅 PC 端显示) -->
     <TitleBar v-if="isElectron" />
 
-    <!-- 2. 顶部导航与搜索栏 -->
-    <header class="app-header glass-panel" :class="{ 'is-live-mode': currentNavMode === 'live' }">
+    <!-- 2. 顶部导航与搜索栏 (仅在首页发现视图呈现；点播独立播放页与沉浸直播页各自使用专用轻量化顶栏/浮层) -->
+    <header
+      v-show="currentNavMode === 'vod' && !isVodPlayerOpen"
+      class="app-header glass-panel"
+    >
       <!-- 点击返回首页 -->
       <div
         class="brand cursor-pointer"
@@ -38,9 +41,8 @@
         </button>
       </div>
 
-      <!-- 搜索栏 (仅影视点播模式下呈现，电视直播侧边栏自带独立搜索且避免平板与移动端宽度被挤占遮盖) -->
+      <!-- 搜索栏 -->
       <div
-        v-if="currentNavMode === 'vod'"
         class="search-box"
         :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'search-input' }"
       >
@@ -90,7 +92,6 @@
           🕒 <span class="btn-label">历史</span> <span class="nav-badge" v-if="historyCount > 0">{{ historyCount }}</span>
         </button>
         <button
-          v-if="currentNavMode === 'vod'"
           class="icon-btn"
           :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'latest' }"
           @click="goHome"
@@ -117,461 +118,108 @@
     />
 
     <!-- 主体区域 -->
-    <main class="app-body">
-      <!-- 视频播放与选集区域 (仅在影视点播激活播放时呈现) -->
-      <transition name="slide">
-        <section v-if="activeVideo && currentNavMode === 'vod' && !isLivePlayback" class="active-player-section glass-panel">
-          <div class="player-left" :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'player' }">
-            <PlayerView
-              :videoUrl="currentEpisodeUrl"
-              :title="activeVideo.title"
-              :epName="currentEpisodeName"
-              :sourceName="currentLineName"
-              :currentLineIdx="currentLineIndex"
-              :initialTime="currentInitialTime"
-              :isLive="isLivePlayback"
-              :externalError="externalPlayerError"
-              @close="closePlayer"
-              @ended="playNextEpisode"
-              @autoSwitchLine="handleAutoSwitchLine"
-              @manualSwitchLine="handleManualLineRetry"
-              @timeUpdate="handleTimeUpdate"
-              @refreshLiveStream="handleRefreshLiveStream"
-            />
-          </div>
+    <main class="app-body" :class="{ 'is-live-viewport': currentNavMode === 'live' }">
+      <!-- 独立点播播放页（仿腾讯视频 App：独立页面 + 手机吸顶播放 + 相关推荐，返回恢复首页滚动位置） -->
+      <VodPlayerPage
+        v-if="isVodPlayerOpen && activeVideo"
+        :isElectron="isElectron"
+        :video="activeVideo"
+        :videoUrl="currentEpisodeUrl"
+        :episodeName="currentEpisodeName"
+        :sourceName="currentLineName"
+        :currentLineIndex="currentLineIndex"
+        :initialTime="currentInitialTime"
+        :externalError="externalPlayerError"
+        :isFavorite="isCurrentFavorite"
+        :isTvFocusActive="isTvFocusActive"
+        :vodFocusArea="vodFocusArea"
+        :focusedLineIndex="focusedLineIndex"
+        :focusedGroupIndex="focusedGroupIndex"
+        :focusedEpisodeIndex="focusedEpisodeIndex"
+        :currentEpisodes="currentEpisodes"
+        :orderedEpisodes="orderedEpisodes"
+        :activeGroupIndex="activeGroupIndex"
+        :activeGroupEpisodes="activeGroupEpisodes"
+        :epGroups="epGroups"
+        :isEpisodesReversed="isEpisodesReversed"
+        :relatedVideos="relatedVideos"
+        :showEpisodeSheet="showVodEpisodeSheet"
+        @close="closePlayer"
+        @ended="playNextEpisode"
+        @autoSwitchLine="handleAutoSwitchLine"
+        @manualSwitchLine="handleManualLineRetry"
+        @timeUpdate="handleTimeUpdate"
+        @toggleFavorite="toggleFavorite"
+        @switchLine="switchLine"
+        @playEpisode="playEpisode"
+        @toggleEpisodesOrder="toggleEpisodesOrder"
+        @update:activeGroupIndex="activeGroupIndex = $event"
+        @update:showEpisodeSheet="showVodEpisodeSheet = $event"
+        @selectVideo="selectVideo"
+        @openSettings="showSettingsModal = true"
+        @openHistory="openHistoryModal"
+      />
 
-          <!-- 侧边栏：直播频道换台 或 点播剧集选择 -->
-          <div class="player-right-panel">
-            <div class="video-meta">
-              <div class="meta-header">
-                <div class="meta-title-box">
-                  <h2>{{ activeVideo.title }}</h2>
-                  <span class="playing-ep-badge" v-if="isLivePlayback">🔴 正在直播 · {{ currentEpisodeName }}</span>
-                  <span class="playing-ep-badge" v-else-if="currentEpisodeName">▶ 正在播放：{{ currentEpisodeName }}</span>
-                </div>
-                <div class="meta-header-actions">
-                  <button
-                    v-if="!isLivePlayback"
-                    class="fav-toggle-btn" 
-                    :class="{ active: isCurrentFavorite }" 
-                    @click="toggleFavorite"
-                    :title="isCurrentFavorite ? '已追番 (点击取消)' : '点击追番'"
-                  >
-                    {{ isCurrentFavorite ? '💖 已追番' : '❤️ 追番' }}
-                  </button>
-                  <button 
-                    v-else
-                    class="fav-toggle-btn live-refresh-tag"
-                    @click="handleRefreshLiveStream"
-                    title="强制刷新当前频道直链"
-                  >
-                    🔄 刷新直链
-                  </button>
-                  <button
-                    v-if="!isLivePlayback"
-                    class="mobile-vod-back-btn"
-                    @click="closePlayer"
-                    title="返回列表"
-                  >
-                    ← 返回
-                  </button>
-                </div>
-              </div>
-              <div class="tags">
-                <span class="tag tag-type">{{ activeVideo.type }}</span>
-                <span class="tag" v-if="activeVideo.year">{{ activeVideo.year }}</span>
-                <span class="tag" v-if="activeVideo.area">{{ activeVideo.area }}</span>
-                <span class="tag tag-remarks" v-if="activeVideo.remarks">{{ activeVideo.remarks }}</span>
-              </div>
-              <p class="cast-line" v-if="activeVideo.director || activeVideo.actor">
-                <span v-if="activeVideo.director">导演：{{ activeVideo.director }}</span>
-                <span v-if="activeVideo.director && activeVideo.actor"> · </span>
-                <span v-if="activeVideo.actor">主演：{{ activeVideo.actor }}</span>
-              </p>
-              <div class="desc-box" v-if="activeVideo.desc">
-                <p class="desc" :class="{ 'is-expanded': isDescExpanded }" :title="activeVideo.desc">{{ activeVideo.desc }}</p>
-                <button
-                  v-if="activeVideo.desc.length > 48"
-                  class="desc-toggle-btn"
-                  @click="isDescExpanded = !isDescExpanded"
-                >
-                  {{ isDescExpanded ? '收起简介 ▴' : '展开全部 ▾' }}
-                </button>
-              </div>
-            </div>
+      <!-- 独立沉浸电视直播页（仿电视频道 App：进入即满屏播放 + 点击呼出悬浮控条与半透明左侧双栏抽屉） -->
+      <LivePlayerPage
+        v-else-if="currentNavMode === 'live'"
+        :isElectron="isElectron"
+        :hasActiveStream="Boolean(activeVideo && isLivePlayback)"
+        :streamUrl="currentEpisodeUrl"
+        :sourceName="currentLineName"
+        :currentLineIndex="currentLineIndex"
+        :liveStreamVersion="liveStreamVersion"
+        :liveReloadSeq="liveReloadSeq"
+        :externalError="externalPlayerError"
+        :filteredChannels="filteredLiveChannels"
+        :currentChannel="currentLiveChannel"
+        :currentCategory="selectedLiveCategory"
+        :categories="liveCategories"
+        :loadingChannels="loadingLiveChannels"
+        :switchingChannelId="switchingChannelId"
+        :isFavorite="isLiveFavorite"
+        :isFullscreen="isLiveFullscreen"
+        :isTvDevice="isTvDevice"
+        :isTvFocusActive="isTvFocusActive"
+        :liveFocusArea="liveFocusArea"
+        :focusedLiveChannelIndex="focusedLiveChannelIndex"
+        :focusedLiveCatIndex="focusedLiveCatIndex"
+        :showTvOsd="showTvOsd"
+        :showTvDrawer="showTvDrawer"
+        :showTvMainMenu="showTvMainMenu"
+        :tvChannelNumberInput="tvChannelNumberInput"
+        :favoritesCount="favoritesCount"
+        :historyCount="historyCount"
+        :searchText="liveSidebarSearch"
+        :showChannelDrawer="showLiveChannelDrawer"
+        @selectChannel="playLiveChannel"
+        @selectChannelFromList="selectLiveChannelFromList"
+        @selectCategory="selectLiveCategory"
+        @onTvSelectCategory="onTvSelectCategory"
+        @prevChannel="playPrevChannel"
+        @nextChannel="playNextChannel"
+        @toggleFavorite="toggleLiveFavorite"
+        @refreshStream="handleRefreshLiveStream"
+        @autoSwitchLine="handleAutoSwitchLine"
+        @switchToH264="switchToH264Channel"
+        @switchToVod="switchNavMode('vod')"
+        @openSettings="showSettingsModal = true"
+        @openFavorites="openFavoritesModal"
+        @openHistory="openHistoryModal"
+        @toggleFullscreen="isLiveFullscreen = !isLiveFullscreen; showLiveChannelDrawer = false"
+        @exitFullscreen="isLiveFullscreen = false"
+        @exitApp="forceExitApp"
+        @refreshChannels="fetchLiveChannels(true)"
+        @update:searchText="liveSidebarSearch = $event"
+        @update:showChannelDrawer="showLiveChannelDrawer = $event"
+        @closeTvDrawer="showTvDrawer = false"
+        @openTvDrawer="showTvDrawer = true"
+        @closeTvMainMenu="showTvMainMenu = false"
+        @openTvMainMenu="showTvMainMenu = true"
+        @focusedElChange="focusedLiveChannelEl = $event"
+      />
 
-            <!-- 直播模式：电视频道快速换台列表 -->
-            <div class="live-channel-picker" v-if="isLivePlayback">
-              <div class="ep-header">
-                <h3>📺 频道换台</h3>
-                <span class="ep-count">共 {{ filteredLiveChannels.length }} 个频道</span>
-              </div>
-              <div class="live-sidebar-search">
-                <input 
-                  type="text" 
-                  v-model="liveSidebarSearch" 
-                  placeholder="搜索直播台换台..." 
-                  class="live-side-input"
-                />
-              </div>
-              <div class="live-sidebar-list">
-                <button
-                  v-for="ch in sidebarFilteredChannels"
-                  :key="ch.id"
-                  class="live-ch-btn"
-                  :class="{ active: currentLiveChannel?.id === ch.id }"
-                  @click="playLiveChannel(ch)"
-                >
-                  <img v-if="ch.logo" :src="ch.logo" class="live-ch-logo" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
-                  <span class="live-ch-name" :title="ch.name">{{ ch.name }}</span>
-                  <span class="live-ch-codec" :class="{ 'is-hevc': isHevcLabel(ch.codec) }" v-if="ch.codec">{{ ch.codec }}</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- 点播模式：线路与剧集选择 -->
-            <template v-else>
-              <!-- 线路选择 -->
-              <div class="line-selector" v-if="activeVideo.lines.length > 1">
-                <label>选择播放线路：</label>
-                <div class="line-tabs">
-                  <button
-                    v-for="(line, idx) in activeVideo.lines"
-                    :key="idx"
-                    :class="{
-                      active: currentLineIndex === idx,
-                      'is-tv-focused': isTvFocusActive && vodFocusArea === 'line' && focusedLineIndex === idx
-                    }"
-                    @click="switchLine(idx)"
-                  >
-                    {{ line.sourceName }}
-                  </button>
-                </div>
-              </div>
-
-              <!-- 剧集选集面板 (带多分组 Tab + 正倒序切换) -->
-              <div class="episodes-selector">
-                <div class="ep-header">
-                  <div class="ep-header-left">
-                    <h3>选集列表</h3>
-                    <span class="ep-count">共 {{ currentEpisodes.length }} 集</span>
-                  </div>
-                  <button
-                    v-if="currentEpisodes.length > 1"
-                    class="ep-sort-btn"
-                    @click="toggleEpisodesOrder"
-                    :title="isEpisodesReversed ? '切换为正序 (1→N)' : '切换为倒序 (最新在前)'"
-                  >
-                    {{ isEpisodesReversed ? '⇅ 倒序' : '⇅ 正序' }}
-                  </button>
-                </div>
-
-                <!-- 剧集较多时显示区间分段 (如 1-50, 51-100) -->
-                <div class="ep-group-tabs" v-if="epGroups.length > 1">
-                  <button
-                    v-for="(grp, gIdx) in epGroups"
-                    :key="gIdx"
-                    :class="{
-                      active: activeGroupIndex === gIdx,
-                      'is-tv-focused': isTvFocusActive && vodFocusArea === 'group' && focusedGroupIndex === gIdx
-                    }"
-                    @click="activeGroupIndex = gIdx"
-                  >
-                    {{ grp.label }}
-                  </button>
-                </div>
-
-                <!-- 当前区间的剧集按钮网格 -->
-                <div class="episodes-grid">
-                  <button
-                    v-for="(ep, idx) in activeGroupEpisodes"
-                    :key="ep.url + idx"
-                    :class="{
-                      active: currentEpisodeUrl === ep.url,
-                      'is-tv-focused': isTvFocusActive && vodFocusArea === 'episode' && focusedEpisodeIndex === idx
-                    }"
-                    :title="ep.name"
-                    @click="playEpisode(ep)"
-                  >
-                    <span class="ep-playing-mark" v-if="currentEpisodeUrl === ep.url">▶</span>
-                    <span class="ep-btn-label">{{ ep.name }}</span>
-                  </button>
-                </div>
-              </div>
-            </template>
-          </div>
-        </section>
-      </transition>
-
-      <!-- 电视直播模式：专业 IPTV 经典布局 (左侧频道选择，右侧大屏播放) 与全屏沉浸模式 -->
-      <section v-if="currentNavMode === 'live'" class="iptv-root-layout" :class="{ 'is-tv-fullscreen': isLiveFullscreen }">
-        <!-- TV 专版全屏遥控浮层 (换台 OSD、半透明频道列表抽屉、TV 大屏主菜单) -->
-        <TvLiveOverlay
-          :channels="filteredLiveChannels"
-          :currentChannel="currentLiveChannel"
-          :currentCategory="selectedLiveCategory"
-          :categories="liveCategories"
-          :showOsd="showTvOsd"
-          :showDrawer="showTvDrawer"
-          :showMainMenu="showTvMainMenu"
-          :channelNumberInput="tvChannelNumberInput"
-          :favoritesCount="favoritesCount"
-          :historyCount="historyCount"
-          :isFullscreen="isLiveFullscreen"
-          @selectChannel="playLiveChannel"
-          @selectCategory="onTvSelectCategory"
-          @prevChannel="playPrevChannel"
-          @nextChannel="playNextChannel"
-          @closeDrawer="showTvDrawer = false"
-          @openDrawer="showTvDrawer = true"
-          @closeMainMenu="showTvMainMenu = false"
-          @openMainMenu="showTvMainMenu = true"
-          @selectNavMode="switchNavMode"
-          @openFavorites="openFavoritesModal"
-          @openHistory="openHistoryModal"
-          @openSettings="showSettingsModal = true"
-          @exitFullscreen="isLiveFullscreen = false"
-          @exitApp="forceExitApp"
-        />
-
-        <!-- 手机端频道选择遮罩（点击空白处关闭底部抽屉） -->
-        <div
-          v-if="showMobileLiveSheet"
-          class="mobile-sheet-mask"
-          @click="showMobileLiveSheet = false"
-          @touchmove.prevent
-        ></div>
-
-        <!-- 左侧：IPTV 频道导航面板 (鼠标点击选择直播源 / 遥控器光标选台) -->
-        <aside
-          v-show="!isLiveFullscreen"
-          class="iptv-sidebar glass-panel"
-          :class="{ 'is-mobile-open': showMobileLiveSheet }"
-        >
-          <div class="iptv-sidebar-header">
-            <div class="iptv-title-row">
-              <div class="iptv-title-left">
-                <span class="iptv-logo-icon">📺</span>
-                <span class="iptv-title-text">电视直播</span>
-              </div>
-              <div class="iptv-title-actions">
-                <span class="iptv-total-badge">{{ filteredLiveChannels.length }} 个频道</span>
-                <button 
-                  class="iptv-refresh-btn" 
-                  @click="fetchLiveChannels(true)" 
-                  title="重新同步最新直播源"
-                  :disabled="loadingLiveChannels"
-                >
-                  <span :class="{ 'spin-icon': loadingLiveChannels }">🔄</span>
-                </button>
-                <button class="iptv-sheet-close" @click="showMobileLiveSheet = false" title="关闭选台">✕</button>
-              </div>
-            </div>
-
-            <!-- 侧边栏搜索框 -->
-            <div class="iptv-search-box">
-              <span class="iptv-search-icon">🔍</span>
-              <input
-                type="text"
-                v-model="liveSidebarSearch"
-                placeholder="搜索直播台换台..."
-                class="iptv-search-input"
-              />
-              <button 
-                v-if="liveSidebarSearch" 
-                class="iptv-search-clear" 
-                @click="liveSidebarSearch = ''"
-              >✕</button>
-            </div>
-
-            <!-- 侧边栏分类选择器：紧凑网格布局，全部分类完整可见 -->
-            <div class="iptv-categories">
-              <button
-                v-for="(cat, cIdx) in liveCategories"
-                :key="cat"
-                class="iptv-cat-pill"
-                :class="{ 
-                  active: selectedLiveCategory === cat,
-                  'is-tv-focused': isTvFocusActive && vodFocusArea !== 'header' && liveFocusArea === 'cat' && focusedLiveCatIndex === cIdx
-                }"
-                @click="selectLiveCategory(cat, cIdx)"
-              >
-                <span>{{ cat }}</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- 频道垂直滚动列表 (支持鼠标直接点击播放，也支持遥控器上下键选择播放) -->
-          <div class="iptv-channel-list">
-            <div v-if="loadingLiveChannels" class="iptv-loading-state">
-              <div class="cyber-spinner-mini"></div>
-              <span>正在拉取高清直播源...</span>
-            </div>
-            <div v-else-if="filteredLiveChannels.length === 0" class="iptv-empty-state">
-              <template v-if="selectedLiveCategory === '⭐ 常看'">
-                <span>暂无收藏的常看频道</span>
-                <span class="iptv-empty-sub">点击频道右侧的 ☆ 即可将常用台加入此处</span>
-              </template>
-              <span v-else>未匹配到相关电视频道</span>
-            </div>
-            <div
-              v-else
-              v-for="(ch, idx) in filteredLiveChannels"
-              :key="ch.id"
-              :ref="el => { if (idx === focusedLiveChannelIndex && liveFocusArea === 'channel') focusedLiveChannelEl = el }"
-              class="iptv-channel-item"
-              :class="{
-                'is-active': currentLiveChannel?.id === ch.id,
-                'is-switching': switchingChannelId === ch.id,
-                'is-tv-focused': isTvFocusActive && vodFocusArea !== 'header' && liveFocusArea === 'channel' && focusedLiveChannelIndex === idx
-              }"
-              @click="selectLiveChannelFromList(ch, idx)"
-            >
-              <span class="iptv-item-index">{{ String(idx + 1).padStart(3, '0') }}</span>
-              <div class="iptv-item-logo">
-                <img v-if="ch.logo" :src="ch.logo" :alt="ch.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
-                <span v-else class="iptv-item-fallback">📺</span>
-              </div>
-              <div class="iptv-item-content">
-                <span class="iptv-item-name" :title="ch.name">{{ ch.name }}</span>
-                <div class="iptv-item-sub">
-                  <span class="iptv-sub-cat">{{ ch.category }}</span>
-                  <span class="iptv-sub-intro" v-if="ch.intro">{{ ch.intro }}</span>
-                </div>
-              </div>
-              <div class="iptv-item-status">
-                <span class="iptv-codec-badge" :class="{ 'is-hevc': isHevcLabel(ch.codec) }" v-if="ch.codec">{{ ch.codec }}</span>
-                <button
-                  class="iptv-fav-star"
-                  :class="{ 'is-starred': isLiveFavorite(ch.id) }"
-                  @click.stop="toggleLiveFavorite(ch.id)"
-                  :title="isLiveFavorite(ch.id) ? '取消常看收藏' : '加入常看收藏'"
-                >
-                  {{ isLiveFavorite(ch.id) ? '★' : '☆' }}
-                </button>
-                <span class="iptv-switching-tag" v-if="switchingChannelId === ch.id">连接中...</span>
-                <div class="iptv-sound-wave" v-else-if="currentLiveChannel?.id === ch.id">
-                  <span></span><span></span><span></span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </aside>
-
-        <!-- 右侧：电视播放舞台 -->
-        <section class="iptv-main-stage">
-          <!-- 正在播放频道 -->
-          <template v-if="activeVideo && isLivePlayback">
-          <div class="iptv-player-container">
-            <div class="iptv-player-frame">
-              <PlayerView
-                :key="currentLiveChannel ? `${currentLiveChannel.id}_${liveStreamVersion}` : 'none'"
-                :videoUrl="currentEpisodeUrl"
-                :title="activeVideo.title"
-                :epName="currentEpisodeName"
-                :sourceName="currentLineName"
-                :currentLineIdx="currentLineIndex"
-                :reloadSeq="liveReloadSeq"
-                :initialTime="currentInitialTime"
-                :isLive="true"
-                :liveCodec="currentLiveChannel?.codec"
-                :externalError="externalPlayerError"
-                @close="closeLivePlayer"
-                @autoSwitchLine="handleAutoSwitchLine"
-                @refreshLiveStream="handleRefreshLiveStream"
-                @requestChannelSwitch="switchToH264Channel"
-              />
-            </div>
-
-            <!-- 播放器下方详情与工具条 (非全屏时显示) -->
-            <div class="iptv-channel-toolbar" v-if="!isLiveFullscreen && currentLiveChannel">
-              <div class="iptv-current-brand">
-                <div class="iptv-current-logo" v-if="currentLiveChannel.logo">
-                  <img :src="currentLiveChannel.logo" :alt="currentLiveChannel.name" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
-                </div>
-                <div class="iptv-current-info">
-                  <div class="iptv-current-title-row">
-                    <h2>{{ currentLiveChannel.name }}</h2>
-                    <span class="iptv-live-tag">LIVE 直播中</span>
-                    <span class="iptv-cat-tag">{{ currentLiveChannel.category }}</span>
-                    <span class="iptv-codec-tag" :class="{ 'is-hevc': isHevcLabel(currentLiveChannel.codec) }" v-if="currentLiveChannel.codec">{{ currentLiveChannel.codec }}</span>
-                  </div>
-                  <p class="iptv-current-desc">{{ currentLiveChannel.intro || '实时光纤直播专线 · 极速高清' }}</p>
-                </div>
-              </div>
-              <div class="iptv-toolbar-actions">
-                <button class="iptv-action-btn mobile-channel-btn" @click="showMobileLiveSheet = true">
-                  📺 选台
-                </button>
-                <button class="iptv-action-btn iptv-step-btn" @click="playPrevChannel" title="上一台">
-                  ◀ 上一台
-                </button>
-                <button class="iptv-action-btn iptv-step-btn" @click="playNextChannel" title="下一台">
-                  下一台 ▶
-                </button>
-                <button
-                  class="iptv-action-btn"
-                  :class="{ 'is-fav-active': isLiveFavorite(currentLiveChannel.id) }"
-                  @click="toggleLiveFavorite(currentLiveChannel.id)"
-                  :title="isLiveFavorite(currentLiveChannel.id) ? '移出常看' : '收藏到常看'"
-                >
-                  {{ isLiveFavorite(currentLiveChannel.id) ? '★ 已收藏' : '☆ 收藏' }}
-                </button>
-                <button class="iptv-action-btn" @click="handleRefreshLiveStream" title="直链过期或画面卡顿？点击立即强制刷新直链">
-                  🔄 刷新
-                </button>
-                <button class="iptv-action-btn fullscreen-btn" @click="isLiveFullscreen = true; showMobileLiveSheet = false" title="切换全屏沉浸播放 (F)">
-                  ⛶ 全屏
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- 手机 / 平板：播放器下方频道速选（填充竖屏空余空间，点一下直接换台） -->
-          <div class="mobile-live-quick" v-if="!isLiveFullscreen && currentLiveChannel && quickLiveChannels.length > 0">
-            <div class="mobile-quick-head">
-              <span class="mobile-quick-title">📺 频道速选</span>
-              <span class="mobile-quick-cat">{{ selectedLiveCategory }}</span>
-              <button class="mobile-quick-all" @click="showMobileLiveSheet = true">全部频道 ›</button>
-            </div>
-            <div class="mobile-quick-grid">
-              <button
-                v-for="ch in quickLiveChannels"
-                :key="`quick_${ch.id}`"
-                class="mobile-quick-item"
-                :class="{ 'is-active': currentLiveChannel?.id === ch.id }"
-                @click="playLiveChannel(ch)"
-              >
-                <span class="mobile-quick-logo">
-                  <img v-if="ch.logo" :src="ch.logo" :alt="ch.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="onImageError" />
-                  <span v-else class="mobile-quick-fallback">📺</span>
-                </span>
-                <span class="mobile-quick-name" :title="ch.name">{{ ch.name }}</span>
-                <span class="mobile-quick-playing" v-if="currentLiveChannel?.id === ch.id">播放中</span>
-              </button>
-            </div>
-          </div>
-          </template>
-
-          <!-- 未选择频道待机画面 -->
-          <div v-else class="iptv-standby-screen glass-panel">
-            <div class="iptv-standby-content">
-              <div class="iptv-standby-icon">📺</div>
-              <h2>电视直播同步就绪</h2>
-              <p>支持央视各频、全国卫视、港澳台精选、国际欧美与影视体育专线</p>
-              <button 
-                v-if="filteredLiveChannels.length > 0" 
-                class="iptv-play-first-btn" 
-                @click="playLiveChannel(filteredLiveChannels[0])"
-              >
-                ▶ 立即播放首选频道（{{ filteredLiveChannels[0].name }}）
-              </button>
-            </div>
-          </div>
-        </section>
-      </section>
-
-      <section v-else class="video-catalog-section">
+      <section v-show="currentNavMode === 'vod' && !isVodPlayerOpen" class="video-catalog-section">
         <!-- 1. 首页精选推荐轮播横幅（桌面/手机/平板展示；TV 端直接露出分类与海报网格更高效） -->
         <div
           v-if="!isTvDevice && !searchKeyword.trim() && !loading && heroSlides.length > 0 && activeHeroSlide"
@@ -798,25 +446,23 @@ import type { LiveChannel, LiveCategory } from './types/live';
 import { LiveTvService } from './services/liveTvService';
 import { onImageError } from './utils/image';
 import { normalizeTitle } from './utils/text';
+import { clampScrollTop, getRelatedVideos } from './utils/recommend';
 import { findNextPlayableLineIndex, findPreferredLineIndex, isDirectVideoUrl, normalizePlayUrl } from './utils/video';
 import TitleBar from './components/TitleBar.vue';
 import UserLibraryModal from './components/UserLibraryModal.vue';
 import SettingsModal from './components/SettingsModal.vue';
-import TvLiveOverlay from './components/TvLiveOverlay.vue';
 import { TvRemoteService } from './services/tvRemoteService';
 import { useTvRemote } from './composables/useTvRemote';
 import { lockLandscape, unlockOrientation, setImmersive } from './services/screenOrientation';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 
-// 播放器内核（ArtPlayer + Hls.js）按需加载，避免拖慢首屏
-const PlayerView = defineAsyncComponent(() => import('./components/PlayerView.vue'));
+// 独立播放页与沉浸直播页按需加载，保持首页冷启动极速渲染
+const VodPlayerPage = defineAsyncComponent(() => import('./components/VodPlayerPage.vue'));
+const LivePlayerPage = defineAsyncComponent(() => import('./components/LivePlayerPage.vue'));
 
 // 当前版本号（构建时由 vite.config.ts 从 package.json 注入）
 const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
-
-// 判断频道编码是否为 HEVC/H.265（用于在频道列表中用醒目颜色提示，避免选中后只有声音）
-const isHevcLabel = (codec?: string) => /h\.?265|hevc|hvc1|hev1/i.test(codec || '');
 
 // 响应式状态
 const isElectron = ref(typeof window !== 'undefined' && Boolean(window.electronAPI));
@@ -904,8 +550,17 @@ const currentLineIndex = ref(0);
 const currentEpisodeName = ref('');
 const currentEpisodeUrl = ref('');
 const currentInitialTime = ref(0);
-const isDescExpanded = ref(false);
 const isEpisodesReversed = ref(false);
+const savedVodScrollTop = ref(0);
+const showVodEpisodeSheet = ref(false);
+
+const isVodPlayerOpen = computed(
+  () => currentNavMode.value === 'vod' && Boolean(activeVideo.value) && !isLivePlayback.value
+);
+
+const relatedVideos = computed(() =>
+  isVodPlayerOpen.value ? getRelatedVideos(activeVideo.value, videoList.value, 10) : []
+);
 
 // 追番与历史记录弹窗
 const showLibraryModal = ref(false);
@@ -913,8 +568,8 @@ const libraryInitialTab = ref<'favorites' | 'history'>('favorites');
 
 const showSettingsModal = ref(false);
 
-// 手机端直播选台底部抽屉（仅小屏 UI，与 TV 遥控焦点逻辑互不影响）
-const showMobileLiveSheet = ref(false);
+// 沉浸直播页左侧半透明选台抽屉
+const showLiveChannelDrawer = ref(false);
 
 const handleSettingsSaved = () => {
   VideoService.clearCache();
@@ -1175,7 +830,8 @@ const switchNavMode = (mode: 'vod' | 'live') => {
   if (currentNavMode.value !== mode) {
     // 取消未完成的直播切台请求，防止异步返回后误切入播放状态
     switchingChannelId.value = null;
-    // 播放视频源切换直播源就关闭点播，播放直播源切换到视频源就关闭直播
+    // 切换主模式前先重置滚动记忆并清理当前播放会话
+    savedVodScrollTop.value = 0;
     if (activeVideo.value) {
       closePlayer();
     }
@@ -1183,8 +839,8 @@ const switchNavMode = (mode: 'vod' | 'live') => {
       isLivePlayback.value = false;
     }
     currentNavMode.value = mode;
-    isLiveFullscreen.value = false;
-    showMobileLiveSheet.value = false;
+    isLiveFullscreen.value = mode === 'live' && isTvDevice;
+    showLiveChannelDrawer.value = false;
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem('NEXUS_LAST_MODE', mode);
     }
@@ -1204,7 +860,7 @@ const switchNavMode = (mode: 'vod' | 'live') => {
         loadLatestUpdates(1);
       }
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }
 };
 
@@ -1246,46 +902,12 @@ const filteredLiveChannels = computed(() => {
   return list;
 });
 
-// 侧边栏换台过滤列表
-const sidebarFilteredChannels = computed(() => {
-  const kw = liveSidebarSearch.value.trim().toLowerCase();
-  if (!kw) return filteredLiveChannels.value;
-  return filteredLiveChannels.value.filter(c => 
-    c.name.toLowerCase().includes(kw) || 
-    (c.intro && c.intro.toLowerCase().includes(kw))
-  );
-});
-
-// 手机 / 平板端“频道速选”网格：当前分类下最多 12 个频道，正在播放的频道固定排第一。
-// 列数随窗口宽度变化（2/3/4 列），行数保持在 4-6 行，避免拉伸过高或页面溢出。
-const quickChannelCount = ref(12);
-const updateQuickChannelCount = () => {
-  const w = typeof window !== 'undefined' ? window.innerWidth : 900;
-  // <600px：2 列 × 6 行；600-799px：3 列 × 4 行；>=800px：4 列 × 5 行
-  quickChannelCount.value = w >= 800 ? 20 : 12;
-};
-const quickLiveChannels = computed(() => {
-  const list = filteredLiveChannels.value;
-  const current = currentLiveChannel.value;
-  const count = quickChannelCount.value;
-  if (!current) return list.slice(0, count);
-  return [current, ...list.filter(ch => ch.id !== current.id)].slice(0, count);
-});
-
-// 点击播放直播频道 (自动获取直链并在右侧播放窗口即时呈现)
+// 点击播放直播频道 (自动获取直链并在沉浸舞台即时呈现)
 const playLiveChannel = async (channel: LiveChannel) => {
   try {
     currentNavMode.value = 'live';
     isLivePlayback.value = true;
     switchingChannelId.value = channel.id;
-
-    // 无论桌面端还是移动端，点击频道立即平滑对齐播放窗口
-    nextTick(() => {
-      const targetEl = document.querySelector('.iptv-main-stage') || document.querySelector('.iptv-player-container');
-      if (targetEl) {
-        targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-    });
 
     // 获取同款直链 (自动带防盗签名与自动鉴权握手)
     const streamUrl = await LiveTvService.getStreamUrl(channel.id);
@@ -1328,17 +950,6 @@ const playLiveChannel = async (channel: LiveChannel) => {
     switchingChannelId.value = null;
     showLiveErrorToast(`⚠️ ${err?.message || `频道 [${channel.name}] 连接超时，请切换其他频道或重试`}`);
   }
-};
-
-const closeLivePlayer = () => {
-  bumpPlayGeneration();
-  lastPlaybackTime.value = 0;
-  flushHistory();
-  activeVideo.value = null;
-  isLivePlayback.value = false;
-  currentLiveChannel.value = null;
-  currentEpisodeUrl.value = '';
-  savePlayingState();
 };
 
 // hd.rip 限流提示去重：每个冷却期（约 2 分钟）只弹一次，避免每次点频道都刷屏
@@ -1408,6 +1019,7 @@ const handleRefreshLiveStream = async (manualOrEvent?: boolean | Event) => {
 
 // 点击 Logo 一键返回首页
 const goHome = () => {
+  savedVodScrollTop.value = 0;
   closePlayer();
   searchKeyword.value = '';
   selectedVodCategory.value = '全部';
@@ -1606,16 +1218,27 @@ const restorePlayingState = (): boolean => {
   return false;
 };
 
-// 关闭播放器
+// 关闭播放器（退出独立播放页并恢复首页浏览位置）
 const closePlayer = () => {
+  const wasVodPlayer = isVodPlayerOpen.value;
   bumpPlayGeneration();
   lastPlaybackTime.value = 0;
   flushHistory();
+  showVodEpisodeSheet.value = false;
   activeVideo.value = null;
   isLivePlayback.value = false;
   currentLiveChannel.value = null;
   currentInitialTime.value = 0;
   savePlayingState();
+
+  if (wasVodPlayer) {
+    const targetTop = savedVodScrollTop.value;
+    nextTick(() => {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: targetTop, behavior: 'auto' });
+      });
+    });
+  }
 };
 
 // 计算属性：当前选中的线路名称
@@ -1755,11 +1378,12 @@ const loadNextPage = () => {
   }
 };
 
-// 监听页面触底滚动（rAF 合并 + 被动监听）
+// 监听页面触底滚动（rAF 合并 + 被动监听，仅首页目录可见时生效）
 const handleScroll = () => {
   if (scrollRaf) return;
   scrollRaf = requestAnimationFrame(() => {
     scrollRaf = 0;
+    if (currentNavMode.value !== 'vod' || isVodPlayerOpen.value) return;
     if (loading.value || loadingMore.value) return;
     if (searchKeyword.value.trim()) return;
 
@@ -1842,24 +1466,25 @@ const doSearch = async (page: number = 1) => {
   }
 };
 
-// 选中影片播放
+// 选中影片播放（进入独立点播播放页，并记忆首页原滚动位置）
 const selectVideo = async (video: VideoDetail) => {
+  if (!isVodPlayerOpen.value && currentNavMode.value === 'vod' && typeof window !== 'undefined') {
+    const curTop = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+    savedVodScrollTop.value = clampScrollTop(curTop);
+  }
+
   // 确保切到影视点播模式，并彻底重置直播播放状态
   currentNavMode.value = 'vod';
   isLivePlayback.value = false;
   currentLiveChannel.value = null;
   switchingChannelId.value = null;
+  showVodEpisodeSheet.value = false;
 
-  // 1. 立即弹出面板并自动跳到播放窗口，实现零延迟响应交互
-  isDescExpanded.value = false;
+  // 1. 立即切入独立播放页并置于页顶，实现零延迟响应
   isEpisodesReversed.value = false;
   activeVideo.value = video;
-  window.scrollTo({ top: 0, behavior: 'smooth' });
   nextTick(() => {
-    const playerEl = document.querySelector('.active-player-section');
-    if (playerEl) {
-      playerEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
   });
   
   // 初始化默认线路：优先选择带 m3u8 直链的线路。
@@ -1903,7 +1528,6 @@ const selectVideo = async (video: VideoDetail) => {
   }
 
   savePlayingState();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
 
   // 2. 后台异步静默拉取并补全全网备用专线 (量子 + 光速 + 非凡多源保障)
   const requestGeneration = playGeneration.value;
@@ -2083,6 +1707,8 @@ const {
   videoList: displayedVideoList,
   showLibraryModal,
   showSettingsModal,
+  showLiveChannelDrawer,
+  showVodEpisodeSheet,
   isElectron,
   filteredLiveChannels,
   currentLiveChannel,
@@ -2113,16 +1739,15 @@ const {
   showToast,
 });
 
-// 手机端点击频道后关闭底部选台抽屉，再交给原有播放逻辑
+// 点击频道列表选择频道
 const selectLiveChannelFromList = (ch: LiveChannel, idx: number) => {
   onSelectLiveChannel(ch, idx);
-  showMobileLiveSheet.value = false;
 };
 
 // 直播模式的全屏沉浸布局同样在移动端强制横屏，并隐藏 Android 系统栏
 watch(isLiveFullscreen, (full) => {
   if (full) {
-    showMobileLiveSheet.value = false;
+    showLiveChannelDrawer.value = false;
     setImmersive(true);
     lockLandscape();
   } else if (typeof document === 'undefined' || !document.fullscreenElement) {
@@ -2139,13 +1764,19 @@ onMounted(() => {
   TvRemoteService.init();
   unregisterTvRemote = setupTvRemoteKeys();
 
+  // TV 端开机直接进入沉浸全屏直播体验
+  if (isTvDevice && currentNavMode.value === 'live') {
+    isLiveFullscreen.value = true;
+  }
+
   // 1.1 手机/平板端（非 TV）注册独立的 Capacitor 返回键处理
   if (Capacitor.isNativePlatform() && !isTvDevice) {
     CapApp.addListener('backButton', () => {
       const consumed = TvRemoteService.handleMobileBack({
         showLibraryModal,
         showSettingsModal,
-        showMobileLiveSheet,
+        showMobileLiveSheet: showLiveChannelDrawer,
+        showEpisodeSheet: showVodEpisodeSheet,
         isLiveFullscreen,
         activeVideo,
         isLivePlayback,
@@ -2203,9 +1834,7 @@ onMounted(() => {
   }
 
   window.addEventListener('scroll', handleScroll, { passive: true });
-  window.addEventListener('resize', updateQuickChannelCount);
   document.addEventListener('visibilitychange', handleVisibilityChange);
-  updateQuickChannelCount();
 });
 
 const handleVisibilityChange = () => {
@@ -2230,7 +1859,6 @@ onBeforeUnmount(() => {
     mobileBackListener = null;
   }
   window.removeEventListener('scroll', handleScroll);
-  window.removeEventListener('resize', updateQuickChannelCount);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   if (scrollRaf) {
     cancelAnimationFrame(scrollRaf);

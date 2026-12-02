@@ -117,6 +117,7 @@ export class TvRemoteService {
     showLibraryModal: { value: boolean };
     showSettingsModal: { value: boolean };
     showMobileLiveSheet?: { value: boolean };
+    showEpisodeSheet?: { value: boolean };
     isLiveFullscreen?: { value: boolean };
     activeVideo: { value: any };
     isLivePlayback: { value: boolean };
@@ -135,9 +136,13 @@ export class TvRemoteService {
       }
     }
 
-    // 2. 关闭手机端直播选台底部抽屉
+    // 2. 关闭手机端直播选台抽屉 / 点播全集抽屉
     if (context.showMobileLiveSheet?.value) {
       context.showMobileLiveSheet.value = false;
+      return true;
+    }
+    if (context.showEpisodeSheet?.value) {
+      context.showEpisodeSheet.value = false;
       return true;
     }
 

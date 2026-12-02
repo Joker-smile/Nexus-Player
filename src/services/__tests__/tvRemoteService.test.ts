@@ -6,6 +6,7 @@ function createContext(overrides: Partial<Parameters<typeof TvRemoteService.hand
     showLibraryModal: { value: false },
     showSettingsModal: { value: false },
     showMobileLiveSheet: { value: false },
+    showEpisodeSheet: { value: false },
     isLiveFullscreen: { value: false },
     activeVideo: { value: null as any },
     isLivePlayback: { value: false },
@@ -116,4 +117,19 @@ describe('TvRemoteService.handleMobileBack', () => {
     vi.advanceTimersByTime(1000);
     expect(TvRemoteService.handleMobileBack(ctx)).toBe(false);
   });
+
+  it('点播全集抽屉打开时先关闭抽屉再关闭播放器', () => {
+    const ctx = createContext({
+      showEpisodeSheet: { value: true },
+      isLivePlayback: { value: false },
+      activeVideo: { value: { id: 'vod_1' } },
+    });
+
+    const consumed = TvRemoteService.handleMobileBack(ctx);
+
+    expect(consumed).toBe(true);
+    expect(ctx.showEpisodeSheet.value).toBe(false);
+    expect(ctx.closePlayer).not.toHaveBeenCalled();
+  });
 });
+

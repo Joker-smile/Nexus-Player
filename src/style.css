@@ -68,3 +68,10 @@ button {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
 }
+
+/* 全局遥控器焦点高亮（跨组件统一可见） */
+[data-tv-focused="true"] {
+  outline: 2.5px solid #c8933c !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 18px rgba(200, 147, 60, 0.58) !important;
+}

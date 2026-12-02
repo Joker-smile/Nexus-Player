@@ -38,7 +38,7 @@
           <div class="tv-osd-sub-row">
             <span class="tv-osd-cat">{{ displayChannel.category }}</span>
             <span class="tv-osd-codec" v-if="displayChannel.codec">{{ displayChannel.codec }}</span>
-            <span class="tv-osd-tip">按 [OK] 呼出频道列表 · 按 [返回] 呼出主菜单</span>
+            <span class="tv-osd-tip">按 [OK / 菜单] 呼出频道列表 · 按 [返回] 退出全屏</span>
           </div>
         </div>
       </div>
@@ -53,7 +53,7 @@
       </div>
     </transition>
 
-    <!-- 3. 半透明频道选择抽屉 (按 OK 键呼出) -->
+    <!-- 3. 半透明频道选择抽屉 (按 OK / 菜单键呼出) -->
     <transition name="drawer-slide">
       <div v-if="showDrawer" class="tv-drawer-mask" @click.self="$emit('closeDrawer')">
         <div class="tv-channel-drawer glass-panel">
@@ -62,6 +62,15 @@
               <span class="tv-drawer-icon">📺</span>
               <span class="tv-drawer-title">电视直播</span>
               <span class="tv-drawer-count">{{ filteredChannels.length }} 个频道</span>
+              <button
+                v-if="currentChannel"
+                class="tv-drawer-menu-btn"
+                :class="{ 'is-focused': focusArea === 'fav-btn' }"
+                @click="$emit('toggleFavorite', currentChannel.id)"
+                title="收藏/取消当前频道"
+              >
+                {{ isFavorite && isFavorite(currentChannel.id) ? '★ 已收藏' : '☆ 收藏' }}
+              </button>
               <button
                 class="tv-drawer-menu-btn"
                 :class="{ 'is-focused': focusArea === 'menu-btn' }"
@@ -178,6 +187,7 @@ const props = defineProps<{
   favoritesCount?: number;
   historyCount?: number;
   isFullscreen?: boolean;
+  isFavorite?: (id: number) => boolean;
 }>();
 
 const emit = defineEmits<{
@@ -195,6 +205,8 @@ const emit = defineEmits<{
   (e: 'openSettings'): void;
   (e: 'exitFullscreen'): void;
   (e: 'exitApp'): void;
+  (e: 'toggleFavorite', id: number): void;
+  (e: 'refreshStream'): void;
 }>();
 
 // 全屏快捷操作条状态与自动隐藏 (4秒无操作淡出)
@@ -217,7 +229,7 @@ const handleWindowMouseMove = () => {
 };
 
 // 焦点管理状态
-const focusArea = ref<'channel' | 'cat' | 'menu-btn'>('channel');
+const focusArea = ref<'channel' | 'cat' | 'menu-btn' | 'fav-btn'>('channel');
 const focusedChannelIndex = ref(0);
 const focusedCatIndex = ref(0);
 const focusedMenuIndex = ref(0);
@@ -242,14 +254,25 @@ const displayIndex = computed(() => {
 });
 
 // 主菜单项定义
-const menuItems = computed(() => [
-  { id: 'live', label: '电视直播', icon: '📺', badge: 'LIVE' },
-  { id: 'vod', label: '影视点播', icon: '🎬', badge: '' },
-  { id: 'fav', label: '追番收藏', icon: '❤️', badge: props.favoritesCount ? String(props.favoritesCount) : '' },
-  { id: 'history', label: '观看历史', icon: '🕒', badge: props.historyCount ? String(props.historyCount) : '' },
-  { id: 'settings', label: '系统设置', icon: '⚙️', badge: '' },
-  { id: 'exit', label: '退出应用', icon: '🚪', badge: '' },
-]);
+const menuItems = computed(() => {
+  const ch = props.currentChannel;
+  const isFav = Boolean(ch && props.isFavorite && props.isFavorite(ch.id));
+  return [
+    { id: 'drawer', label: '频道列表', icon: '📋', badge: String(filteredChannels.value.length) },
+    ...(ch
+      ? [
+          { id: 'fav-live', label: isFav ? '取消常看收藏' : '收藏当前频道', icon: isFav ? '★' : '☆', badge: '' },
+          { id: 'refresh-live', label: '刷新当前直链', icon: '🔄', badge: '' },
+        ]
+      : []),
+    { id: 'vod', label: '影视点播', icon: '🎬', badge: '' },
+    { id: 'fav', label: '追番收藏', icon: '❤️', badge: props.favoritesCount ? String(props.favoritesCount) : '' },
+    { id: 'history', label: '观看历史', icon: '🕒', badge: props.historyCount ? String(props.historyCount) : '' },
+    { id: 'settings', label: '系统设置', icon: '⚙️', badge: '' },
+    { id: 'exit-fs', label: '退出全屏', icon: '🗗', badge: '' },
+    { id: 'exit', label: '退出应用', icon: '🚪', badge: '' },
+  ];
+});
 
 const onSelectCategory = (cat: LiveCategory, idx: number) => {
   focusedCatIndex.value = idx;
@@ -264,8 +287,12 @@ const onSelectChannel = (ch: LiveChannel, idx: number) => {
 
 const handleMenuItemClick = (id: string) => {
   emit('closeMainMenu');
-  if (id === 'live') {
-    emit('selectNavMode', 'live');
+  if (id === 'drawer') {
+    emit('openDrawer');
+  } else if (id === 'fav-live' && props.currentChannel) {
+    emit('toggleFavorite', props.currentChannel.id);
+  } else if (id === 'refresh-live') {
+    emit('refreshStream');
   } else if (id === 'vod') {
     emit('selectNavMode', 'vod');
   } else if (id === 'fav') {
@@ -274,27 +301,30 @@ const handleMenuItemClick = (id: string) => {
     emit('openHistory');
   } else if (id === 'settings') {
     emit('openSettings');
+  } else if (id === 'exit-fs') {
+    emit('exitFullscreen');
   } else if (id === 'exit') {
     emit('exitApp');
   }
 };
 
-// 监听抽屉打开，自动将光标滚动到当前播放频道
+// 监听抽屉打开，自动将光标与视图定位到当前播放频道
 watch(() => props.showDrawer, (val) => {
   if (val) {
     focusArea.value = 'channel';
     if (props.currentChannel) {
       const idx = filteredChannels.value.findIndex(c => c.id === props.currentChannel?.id);
-      if (idx !== -1) {
-        focusedChannelIndex.value = idx;
-      }
+      focusedChannelIndex.value = idx !== -1 ? idx : 0;
+    } else {
+      focusedChannelIndex.value = 0;
     }
     const catIdx = props.categories.findIndex(c => c === props.currentCategory);
     if (catIdx !== -1) {
       focusedCatIndex.value = catIdx;
     }
     nextTick(() => {
-      scrollToFocusedChannel();
+      scrollToFocusedChannel(true);
+      setTimeout(() => scrollToFocusedChannel(true), 60);
     });
   }
 });
@@ -351,6 +381,11 @@ onMounted(() => {
 
     // 2. 如果频道选择抽屉打开中
     if (props.showDrawer) {
+      if (e.action === 'MENU') {
+        emit('closeDrawer');
+        emit('openMainMenu');
+        return true;
+      }
       const isRepeat = Boolean(e.rawEvent?.repeat);
       if (focusArea.value === 'channel') {
         if (e.action === 'UP') {
@@ -417,9 +452,26 @@ onMounted(() => {
           emit('closeDrawer');
           return true;
         }
+      } else if (focusArea.value === 'fav-btn') {
+        if (e.action === 'DOWN') {
+          focusArea.value = 'cat';
+          return true;
+        } else if (e.action === 'RIGHT') {
+          focusArea.value = 'menu-btn';
+          return true;
+        } else if (e.action === 'OK' && props.currentChannel) {
+          emit('toggleFavorite', props.currentChannel.id);
+          return true;
+        } else if (e.action === 'BACK') {
+          emit('closeDrawer');
+          return true;
+        }
       } else if (focusArea.value === 'menu-btn') {
         if (e.action === 'DOWN') {
           focusArea.value = 'cat';
+          return true;
+        } else if (e.action === 'LEFT' && props.currentChannel) {
+          focusArea.value = 'fav-btn';
           return true;
         } else if (e.action === 'OK') {
           emit('closeDrawer');
@@ -455,14 +507,11 @@ onMounted(() => {
         const targetCat = props.categories[nextCatIdx];
         emit('selectCategory', targetCat);
         return true;
-      } else if (e.action === 'OK') {
+      } else if (e.action === 'OK' || e.action === 'MENU') {
         emit('openDrawer');
         return true;
       } else if (e.action === 'BACK') {
         emit('exitFullscreen');
-        return true;
-      } else if (e.action === 'MENU') {
-        emit('openMainMenu');
         return true;
       }
     }
