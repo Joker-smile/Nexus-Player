@@ -1,6 +1,6 @@
 {
   "name": "pc-video-player",
-  "version": "1.0.20",
+  "version": "1.0.21",
   "description": "Modern PC Video Player Client based on Electron, Vue 3, and ArtPlayer",
   "author": "Nexus Team <nexus@example.com>",
   "main": "electron/main.js",

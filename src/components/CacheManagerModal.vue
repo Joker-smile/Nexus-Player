@@ -12,6 +12,9 @@
           <span><b>{{ groups.length }}</b> 部影片</span>
           <span><b>{{ doneCount }}</b> 集已缓存</span>
           <span>占用 <b>{{ formatBytes(totalBytes) }}</b></span>
+          <span v-if="activeCount > 0" class="cache-summary-progress">
+            ↓ {{ activeCount }} 集缓存中 · {{ activeProgress }}%
+          </span>
           <button
             v-if="DownloadCacheService.hasActiveTask()"
             class="cache-clear-all pause-all"
@@ -62,6 +65,7 @@
                 <div class="cache-progress-bar">
                   <div class="cache-progress-fill" :style="{ width: groupProgress(g) + '%' }"></div>
                 </div>
+                <span class="cache-progress-text">{{ groupProgress(g) }}%</span>
               </div>
             </div>
             <span class="cache-group-arrow">›</span>
@@ -121,14 +125,24 @@
               </div>
               <div class="cache-item-meta">
                 <span class="ci-size">{{ formatBytes(m.downloadedBytes) }}</span>
-                <span v-if="m.status === 'downloading' && m.segmentCount > 0">
-                  {{ m.downloadedSegments }}/{{ m.segmentCount }} 分片（{{ Math.round(m.progress * 100) }}%）
+                <span v-if="m.status === 'downloading'" class="ci-progress">
+                  {{ Math.round((m.progress || 0) * 100) }}%
+                  <template v-if="m.segmentCount > 0"> · {{ m.downloadedSegments }}/{{ m.segmentCount }} 分片</template>
                 </span>
+                <span v-else-if="m.status === 'queued'">等待开始…</span>
               </div>
-              <div class="cache-progress" v-if="m.status === 'downloading'">
+              <div
+                class="cache-progress"
+                v-if="m.status === 'downloading' || (m.status !== 'done' && (m.progress || 0) > 0)"
+              >
                 <div class="cache-progress-bar">
-                  <div class="cache-progress-fill" :style="{ width: Math.round(m.progress * 100) + '%' }"></div>
+                  <div
+                    class="cache-progress-fill"
+                    :class="{ paused: m.status !== 'downloading' }"
+                    :style="{ width: Math.round((m.progress || 0) * 100) + '%' }"
+                  ></div>
                 </div>
+                <span class="cache-progress-text">{{ Math.round((m.progress || 0) * 100) }}%</span>
               </div>
               <div class="cache-error" v-if="m.status === 'error'">{{ m.error }}</div>
             </div>
@@ -258,6 +272,16 @@ const firstNumber = (name: string): number | null => {
 
 const doneCount = computed(() => groups.value.reduce((sum, g) => sum + g.doneCount, 0));
 const totalBytes = computed(() => groups.value.reduce((sum, g) => sum + g.bytes, 0));
+
+const activeMetas = computed(() =>
+  Object.values(DownloadCacheService.metas.value).filter(m => m.status === 'downloading')
+);
+const activeCount = computed(() => activeMetas.value.length);
+const activeProgress = computed(() => {
+  if (activeMetas.value.length === 0) return 0;
+  const sum = activeMetas.value.reduce((acc, m) => acc + (m.progress || 0), 0);
+  return Math.round((sum / activeMetas.value.length) * 100);
+});
 
 const groupProgress = (g: CacheGroup): number => {
   const downloading = g.metas.filter(m => m.status === 'downloading');
@@ -617,6 +641,25 @@ const onPlay = (m: CachedEpisodeMeta) => {
   margin-top: 6px;
 }
 
+.cache-progress-text {
+  font-size: 11px;
+  color: #d6a54c;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  min-width: 30px;
+  text-align: right;
+}
+
+.cache-summary-progress {
+  color: #d6a54c;
+  font-variant-numeric: tabular-nums;
+}
+
+.ci-progress {
+  color: #d6a54c;
+  font-variant-numeric: tabular-nums;
+}
+
 .cache-progress-bar {
   flex: 1;
   max-width: 260px;
@@ -631,6 +674,10 @@ const onPlay = (m: CachedEpisodeMeta) => {
   border-radius: 999px;
   background: var(--accent-gradient);
   transition: width 0.4s ease;
+}
+
+.cache-progress-fill.paused {
+  background: rgba(154, 160, 168, 0.75);
 }
 
 .cache-error {

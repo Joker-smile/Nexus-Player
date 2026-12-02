@@ -411,6 +411,9 @@
               {{ Math.round((epCacheMeta(ep)?.progress || 0) * 100) }}%
             </span>
             <span class="cce-state unsupported" v-else-if="!isEpCacheable(ep)">不支持</span>
+            <span class="cce-progress" v-if="isEpDownloading(ep)" aria-hidden="true">
+              <i :style="{ width: Math.round((epCacheMeta(ep)?.progress || 0) * 100) + '%' }"></i>
+            </span>
           </button>
         </div>
 
@@ -1826,6 +1829,27 @@ watch(() => props.videoUrl, () => {
 .cache-ep-cell.downloading {
   cursor: default;
   border-color: rgba(200, 147, 60, 0.3);
+}
+
+/* 下载中的集数：底部细进度条（与百分比文字配合） */
+.cce-progress {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 3px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cce-progress i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-gradient);
+  transition: width 0.3s ease;
 }
 
 .cce-check {
