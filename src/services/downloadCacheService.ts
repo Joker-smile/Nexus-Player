@@ -605,7 +605,6 @@ class DownloadCacheServiceCore {
       this.queue.push(key);
     }
     void this.pumpQueue();
-    this.armIdbWatchdog(meta);
     return meta;
   }
 
@@ -694,19 +693,21 @@ class DownloadCacheServiceCore {
       this.queue.push(key);
     }
     void this.pumpQueue();
-    this.armIdbWatchdog(meta);
   }
 
   /**
-   * 网页下载看门狗：恢复/入队后 10 秒仍无任何字节落地 → 把真实原因暴露为错误，
-   * 不再无声停留（常见原因：网络不可达、CDN 拒绝、存储配额、页面被系统冻结）。
+   * 网页下载看门狗：仅针对**当前真正在下载**的任务，
+   * 入队 15 秒仍无任何字节落地 → 把真实原因暴露为错误。
+   * 注意：不能把「等待中」的排队任务算进来——并发缓存多集时，
+   * 排在后面的任务本来就不会有字节，否则会被误判为下载失败。
    */
   private armIdbWatchdog(meta: CachedEpisodeMeta): void {
     setTimeout(() => {
       const m = this.metas.value[meta.key];
       if (!m) return;
       if (
-        (m.status === 'downloading' || m.status === 'queued') &&
+        this.activeKey === m.key &&
+        m.status === 'downloading' &&
         m.downloadedSegments === 0 &&
         m.downloadedBytes === 0
       ) {
@@ -716,7 +717,7 @@ class DownloadCacheServiceCore {
         this.emitMeta(m, true);
         void this.persistMeta(m);
       }
-    }, 10000);
+    }, 15000);
   }
 
   public async removeEpisode(rawEpisodeUrl: string): Promise<void> {
@@ -892,15 +893,16 @@ class DownloadCacheServiceCore {
   }
 
   /**
-   * 原生下载看门狗：入队后 12 秒仍无任何字节落地 → 判定后台服务未生效，
-   * 标记为可重试的错误（常见原因：通知/后台权限被关、厂商省电杀服务）。
+   * 原生下载看门狗：仅针对正在下载的任务，
+   * 12 秒仍无任何字节落地 → 判定后台服务未生效，标记为可重试的错误。
+   * 「等待中」的排队任务不参与判断（并发缓存多集时它们本来就没有字节）。
    */
   private armNativeWatchdog(meta: CachedEpisodeMeta): void {
     setTimeout(() => {
       const m = this.metas.value[meta.key];
       if (!m) return;
       if (
-        (m.status === 'downloading' || m.status === 'queued') &&
+        m.status === 'downloading' &&
         m.downloadedSegments === 0 &&
         m.downloadedBytes === 0
       ) {
@@ -928,6 +930,8 @@ class DownloadCacheServiceCore {
     meta.updatedAt = formatNow();
     this.emitMeta(meta, true);
     void this.persistMeta(meta);
+    // 只有真正开始下载的任务才启动看门狗（排队中的任务不该被判失败）
+    this.armIdbWatchdog(meta);
     try {
       if (meta.kind === 'mp4') {
         await this.downloadMp4(meta);
