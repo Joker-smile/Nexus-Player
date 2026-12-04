@@ -625,7 +625,7 @@ const playCachedEpisode = (meta: {
     lines: [{ sourceName: meta.lineName || '已缓存线路', episodes: [ep] }],
   };
   currentNavMode.value = 'vod';
-  void selectVideo(video);
+  void selectVideo(video, { startEpisode: ep });
 };
 
 // 沉浸直播页左侧半透明选台抽屉
@@ -1548,7 +1548,12 @@ const doSearch = async (page: number = 1) => {
 };
 
 // 选中影片播放（进入独立点播播放页，并记忆首页原滚动位置）
-const selectVideo = async (video: VideoDetail) => {
+// startEpisode：指定起播剧集（从缓存列表点播时使用，需跳过观看历史恢复）
+const selectVideo = async (
+  video: VideoDetail,
+  options: { startEpisode?: VideoEpisode } = {}
+) => {
+  const startEpisode = options.startEpisode;
   if (!isVodPlayerOpen.value && currentNavMode.value === 'vod' && typeof window !== 'undefined') {
     const curTop = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
     savedVodScrollTop.value = clampScrollTop(curTop);
@@ -1587,7 +1592,12 @@ const selectVideo = async (video: VideoDetail) => {
   const hasSavedPlayableUrl = Boolean(lastProgress && isDirectVideoUrl(lastProgress.epUrl || ''));
   const savedUrl = lastProgress?.epUrl || '';
 
-  if (lastProgress && hasSavedPlayableUrl && video.lines && video.lines.length > 0) {
+  if (startEpisode) {
+    // 从缓存列表点播：严格播放用户点击的那一集，不读观看历史
+    currentEpisodeName.value = startEpisode.name;
+    currentEpisodeUrl.value = startEpisode.url;
+    currentInitialTime.value = 0;
+  } else if (lastProgress && hasSavedPlayableUrl && video.lines && video.lines.length > 0) {
     // 以播放地址反查线路，避免补全源重排后 lineIdx 指向了别的线路
     const savedLineIdx = findLineIndexByEpisodeUrl(video.lines, savedUrl);
     currentLineIndex.value = savedLineIdx !== -1
@@ -1633,7 +1643,7 @@ const selectVideo = async (video: VideoDetail) => {
           currentEpisodeUrl.value = nextLine.episodes[0].url;
           currentInitialTime.value = 0;
         }
-      } else if (lastProgress && hasSavedPlayableUrl) {
+      } else if (!startEpisode && lastProgress && hasSavedPlayableUrl) {
         // 补全多源后线路顺序可能变化：优先按播放地址重新定位，找不到再按索引兜底
         const savedLineIdx = findLineIndexByEpisodeUrl(fullVideo.lines, savedUrl);
         if (savedLineIdx !== -1) {
