@@ -158,6 +158,44 @@ describe('VideoService 增强搜索（弱网/超时/缓存回退）', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('热门搜索由启用视频源的最近更新接口动态生成并缓存', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(listPayload('图书馆员 第一季')));
+    vi.stubGlobal('fetch', fetchMock);
+    const VideoService = await loadServiceWithSource();
+
+    const partials: unknown[] = [];
+    const items = await VideoService.getHotSearchKeywords({
+      onPartial: list => partials.push(list),
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const requestedUrl = decodeURIComponent(String(fetchMock.mock.calls[0][0]));
+    expect(requestedUrl).toContain('ac=list');
+    expect(requestedUrl).toContain('h=24');
+    expect(items).toEqual([{ keyword: '图书馆员 第一季', badge: '连续剧' }]);
+    expect(partials).toHaveLength(1);
+
+    // 10 分钟缓存内不重复请求接口
+    const cached = await VideoService.getHotSearchKeywords();
+    expect(cached).toEqual(items);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('热门搜索接口全部失败时回退最近一次接口缓存', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okResponse(listPayload('图书馆员 第一季')))
+      .mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+    const VideoService = await loadServiceWithSource();
+
+    const first = await VideoService.getHotSearchKeywords();
+    expect(first).toHaveLength(1);
+
+    const second = await VideoService.getHotSearchKeywords({ forceRefresh: true });
+    expect(second).toEqual(first);
+  });
+
   it('断网时回退到上次成功的搜索缓存', async () => {
     const fetchMock = vi
       .fn()

@@ -11,22 +11,6 @@ export interface HotSearchKeyword {
   badge?: string;
 }
 
-/** 内置热门搜索词：在用户暂无历史、本地片库未命中时提供动态提示 */
-export const HOT_SEARCH_KEYWORDS: HotSearchKeyword[] = [
-  { keyword: '庆余年', badge: '剧集' },
-  { keyword: '流浪地球', badge: '电影' },
-  { keyword: '哪吒', badge: '电影' },
-  { keyword: '三体', badge: '剧集' },
-  { keyword: '狂飙', badge: '剧集' },
-  { keyword: '繁花', badge: '剧集' },
-  { keyword: '仙逆', badge: '动漫' },
-  { keyword: '斗破苍穹', badge: '动漫' },
-  { keyword: '热辣滚烫', badge: '电影' },
-  { keyword: '飞驰人生', badge: '电影' },
-  { keyword: '纪录片', badge: '纪录' },
-  { keyword: '综艺', badge: '综艺' },
-];
-
 export interface SuggestionVideo {
   title: string;
   type?: string;
@@ -61,7 +45,7 @@ export function buildSearchSuggestions(params: BuildSuggestionsParams): SearchSu
   const history = params.history || [];
   const videos = params.videos || [];
   const remoteVideos = params.remoteVideos || [];
-  const hotKeywords = params.hotKeywords || HOT_SEARCH_KEYWORDS;
+  const hotKeywords = params.hotKeywords || [];
   const limit = Math.max(1, params.limit ?? 8);
   const seen = new Set<string>();
   const result: SearchSuggestion[] = [];

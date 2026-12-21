@@ -1,18 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { buildSearchSuggestions, splitHighlight, HOT_SEARCH_KEYWORDS } from '../searchSuggestions';
+import { buildSearchSuggestions, splitHighlight } from '../searchSuggestions';
 
 describe('buildSearchSuggestions', () => {
-  it('输入为空时展示搜索历史与热门词', () => {
+  it('输入为空时展示搜索历史与接口传入的热门词', () => {
     const result = buildSearchSuggestions({
       keyword: '',
       history: ['三体', '狂飙'],
-      hotKeywords: HOT_SEARCH_KEYWORDS,
+      hotKeywords: [
+        { keyword: '动态热词A', badge: '剧集' },
+        { keyword: '动态热词B', badge: '电影' },
+      ],
       limit: 4,
     });
 
-    expect(result.map(item => item.text)).toEqual(['三体', '狂飙', '庆余年', '流浪地球']);
+    expect(result.map(item => item.text)).toEqual(['三体', '狂飙', '动态热词A', '动态热词B']);
     expect(result[0].kind).toBe('history');
     expect(result[2].kind).toBe('hot');
+    expect(result[2].badge).toBe('剧集');
+  });
+
+  it('未传入热门词时不展示任何写死的热门词', () => {
+    const result = buildSearchSuggestions({ keyword: '', history: [] });
+    expect(result).toEqual([]);
   });
 
   it('输入非空时优先展示片库命中并附带类型角标，最后追加精确搜索入口', () => {

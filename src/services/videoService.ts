@@ -81,6 +81,27 @@ export interface RemoteSuggestionOptions {
   limit?: number;
 }
 
+export interface HotSearchItem {
+  keyword: string;
+  badge: string;
+}
+
+export interface HotSearchOptions {
+  onPartial?: (items: HotSearchItem[]) => void;
+  forceRefresh?: boolean;
+  timeoutMs?: number;
+  limit?: number;
+}
+
+interface HotSearchCachePayload {
+  savedAt: number;
+  signature: string;
+  items: HotSearchItem[];
+}
+
+const HOT_SEARCH_CACHE_KEY = 'NEXUS_HOT_SEARCH_CACHE_V1';
+const HOT_SEARCH_CACHE_TTL = 10 * 60 * 1000; // 10 分钟
+
 interface RemoteSuggestionCacheEntry {
   savedAt: number;
   items: RemoteSuggestionItem[];
@@ -99,6 +120,7 @@ export class VideoService {
   private static searchCache = new Map<string, SearchCacheEntry>();
   private static searchCacheLoaded = false;
   private static remoteSuggestionCache = new Map<string, RemoteSuggestionCacheEntry>();
+  private static hotSearchCache: HotSearchCachePayload | null = null;
 
   /**
    * 1. 最近更新视频列表接口
@@ -453,6 +475,126 @@ export class VideoService {
   }
 
   /**
+   * 同步读取热门搜索缓存（由启用视频源的最近更新接口动态生成，不再写死热门词）。
+   */
+  static getCachedHotSearchKeywords(allowStale: boolean = false): HotSearchItem[] {
+    const signature = this.getSourcesSignature();
+    const isValid = (payload: HotSearchCachePayload | null): payload is HotSearchCachePayload =>
+      Boolean(
+        payload &&
+        payload.signature === signature &&
+        Array.isArray(payload.items) &&
+        payload.items.length > 0 &&
+        (allowStale || Date.now() - payload.savedAt < HOT_SEARCH_CACHE_TTL)
+      );
+
+    if (isValid(this.hotSearchCache)) {
+      return this.hotSearchCache.items;
+    }
+    if (typeof localStorage === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(HOT_SEARCH_CACHE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as HotSearchCachePayload;
+      if (isValid(parsed)) {
+        this.hotSearchCache = parsed;
+        return parsed.items;
+      }
+    } catch (e) {
+      console.warn('[Web视频源] 读取热门搜索缓存失败:', e);
+    }
+    return [];
+  }
+
+  /**
+   * 从启用视频源的最近更新接口（ac=list&h=24）动态汇总热门搜索词：
+   * 多源同时出现的影片标题权重更高，附带影片类型角标；结果缓存 10 分钟。
+   */
+  static async getHotSearchKeywords(options: HotSearchOptions = {}): Promise<HotSearchItem[]> {
+    const limit = Math.max(1, options.limit ?? 12);
+    if (!options.forceRefresh) {
+      const fresh = this.getCachedHotSearchKeywords(false);
+      if (fresh.length > 0) return fresh.slice(0, limit);
+    }
+
+    const activeSources = SettingsService.getActiveSources();
+    if (activeSources.length === 0) {
+      return this.getCachedHotSearchKeywords(true).slice(0, limit);
+    }
+
+    const timeoutMs = options.timeoutMs ?? 5000;
+    const sourceLists = new Map<string, VideoDetail[]>();
+
+    const build = (): HotSearchItem[] => {
+      const map = new Map<string, { keyword: string; badge: string; count: number; order: number }>();
+      let order = 0;
+      for (const source of activeSources) {
+        for (const item of sourceLists.get(source.id) || []) {
+          const keyword = (item.title || '').trim();
+          if (!keyword) continue;
+          const key = normalizeTitle(keyword);
+          if (!key) continue;
+          const existing = map.get(key);
+          if (existing) {
+            existing.count++;
+          } else {
+            map.set(key, {
+              keyword,
+              badge: item.type || '影视',
+              count: 1,
+              order: order++,
+            });
+          }
+        }
+      }
+      return Array.from(map.values())
+        .sort((a, b) => b.count - a.count || a.order - b.order)
+        .slice(0, limit)
+        .map(item => ({ keyword: item.keyword, badge: item.badge }));
+    };
+
+    await Promise.all(
+      activeSources.map(async source => {
+        const attempt = await this.attemptSource(
+          source,
+          { ac: 'list', h: '24', pg: '1' },
+          timeoutMs
+        );
+        if (!attempt.ok) return;
+        sourceLists.set(source.id, attempt.items);
+        options.onPartial?.(build());
+      })
+    );
+
+    let result = build();
+    if (result.length === 0) {
+      // 接口暂时失败时回退过期缓存，或使用最近一次接口拉取到的最近更新片名
+      result = this.getCachedHotSearchKeywords(true).slice(0, limit);
+    }
+    if (result.length === 0) {
+      const latest = this.getCachedLatestUpdates(true);
+      result = latest.slice(0, limit).map(item => ({
+        keyword: item.title,
+        badge: item.type || '影视',
+      }));
+    }
+
+    if (result.length > 0) {
+      this.hotSearchCache = {
+        savedAt: Date.now(),
+        signature: this.getSourcesSignature(),
+        items: result,
+      };
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(HOT_SEARCH_CACHE_KEY, JSON.stringify(this.hotSearchCache));
+        } catch (e) {}
+      }
+    }
+    return result;
+  }
+
+  /**
    * 确保选中的视频拥有多线路备份（带 5 分钟缓存与并发去重；forceRefresh 可在播放失败时强制拉取全网其余源）
    */
   static async ensureMultiLineVideo(video: VideoDetail, forceRefresh: boolean = false): Promise<VideoDetail> {
@@ -520,10 +662,12 @@ export class VideoService {
     this.searchCache.clear();
     this.searchCacheLoaded = false;
     this.remoteSuggestionCache.clear();
+    this.hotSearchCache = null;
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem(LATEST_CACHE_KEY);
         localStorage.removeItem(SEARCH_CACHE_KEY);
+        localStorage.removeItem(HOT_SEARCH_CACHE_KEY);
       } catch (e) {}
     }
   }

@@ -105,9 +105,13 @@
                 >✕</button>
               </div>
             </template>
-            <template v-if="hotSuggestionList.length > 0">
+            <template v-if="hotSuggestionList.length > 0 || hotSearchLoading">
               <div class="suggest-section-header">
                 <span>🔥 热门搜索</span>
+              </div>
+              <div v-if="hotSearchLoading && hotSuggestionList.length === 0" class="suggest-loading-row">
+                <span class="suggest-spinner"></span>
+                <span>正在获取热门搜索...</span>
               </div>
               <div
                 v-for="(item, idx) in hotSuggestionList"
@@ -593,11 +597,10 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, shallowRef, defineAsyncComponent } from 'vue';
 import type { VideoDetail, VideoEpisode, VideoSourceLine } from './types/video';
-import { VideoService, type RemoteSuggestionItem } from './services/videoService';
+import { VideoService, type RemoteSuggestionItem, type HotSearchItem } from './services/videoService';
 import { UserLibraryService, type WatchHistoryItem } from './services/userLibraryService';
 import { SearchHistoryService } from './services/searchHistoryService';
 import {
-  HOT_SEARCH_KEYWORDS,
   buildSearchSuggestions,
   splitHighlight,
   type SearchSuggestion,
@@ -635,6 +638,8 @@ const suggestionsVisible = ref(false);
 const activeSuggestionIndex = ref(-1);
 const remoteSuggestionVideos = ref<RemoteSuggestionItem[]>([]);
 const remoteSuggestionLoading = ref(false);
+const hotSearchItems = ref<HotSearchItem[]>(VideoService.getCachedHotSearchKeywords(true));
+const hotSearchLoading = ref(false);
 const searchError = ref('');
 const searchPartialNotice = ref('');
 const lastSearchQuery = ref('');
@@ -923,7 +928,7 @@ const historySuggestionList = computed<SearchSuggestion[]>(() =>
 
 const hotSuggestionList = computed<SearchSuggestion[]>(() => {
   const historyKeys = new Set(searchHistoryItems.value.slice(0, 8).map(t => t.toLowerCase()));
-  return HOT_SEARCH_KEYWORDS
+  return hotSearchItems.value
     .filter(item => !historyKeys.has(item.keyword.toLowerCase()))
     .slice(0, 8)
     .map(item => ({ text: item.keyword, kind: 'hot' as const, badge: item.badge || '热门' }));
@@ -935,7 +940,7 @@ const searchKeywordSuggestions = computed<SearchSuggestion[]>(() =>
     history: searchHistoryItems.value,
     videos: searchSuggestionVideos.value,
     remoteVideos: remoteSuggestionVideos.value,
-    hotKeywords: HOT_SEARCH_KEYWORDS,
+    hotKeywords: hotSearchItems.value,
     limit: 9,
   })
 );
@@ -1013,6 +1018,53 @@ const scheduleRemoteSuggestions = (rawKeyword: string) => {
   }, 250);
 };
 
+let hotSearchRequestSeq = 0;
+let hotSearchInflight = false;
+
+// 热门搜索词来自视频源最近更新接口动态汇总，不再写死
+const loadHotSearchKeywords = async (forceRefresh: boolean = false) => {
+  if (hotSearchInflight) return;
+  if (!forceRefresh) {
+    const fresh = VideoService.getCachedHotSearchKeywords(false);
+    if (fresh.length > 0) {
+      hotSearchItems.value = fresh;
+      return;
+    }
+  }
+  const stale = VideoService.getCachedHotSearchKeywords(true);
+  if (stale.length > 0 && hotSearchItems.value.length === 0) {
+    hotSearchItems.value = stale;
+  }
+  if (hotSearchItems.value.length === 0) {
+    hotSearchLoading.value = true;
+  }
+  hotSearchInflight = true;
+  const seq = ++hotSearchRequestSeq;
+  try {
+    const items = await VideoService.getHotSearchKeywords({
+      forceRefresh,
+      timeoutMs: 5000,
+      limit: 12,
+      onPartial: (partial) => {
+        if (seq !== hotSearchRequestSeq) return;
+        if (partial.length > 0) {
+          hotSearchItems.value = partial;
+          hotSearchLoading.value = false;
+        }
+      },
+    });
+    if (seq !== hotSearchRequestSeq) return;
+    if (items.length > 0) hotSearchItems.value = items;
+  } catch (e) {
+    console.warn('[热门搜索] 获取失败:', e);
+  } finally {
+    if (seq === hotSearchRequestSeq) {
+      hotSearchLoading.value = false;
+    }
+    hotSearchInflight = false;
+  }
+};
+
 const closeSearchSuggestions = () => {
   suggestionsVisible.value = false;
   activeSuggestionIndex.value = -1;
@@ -1023,6 +1075,7 @@ const handleSearchFocus = () => {
   searchHistoryItems.value = SearchHistoryService.getHistory();
   suggestionsVisible.value = true;
   activeSuggestionIndex.value = -1;
+  void loadHotSearchKeywords();
   if (searchKeyword.value.trim()) {
     scheduleRemoteSuggestions(searchKeyword.value);
   }
@@ -2296,6 +2349,9 @@ onMounted(() => {
       }
     });
   }
+
+  // 1.5 后台预热接口热门搜索词（来自启用视频源的最近更新）
+  void loadHotSearchKeywords();
 
   // 2. 启动即握手 hd.rip 并自动拉取最新直播频道与直链
   LiveTvService.initService();
