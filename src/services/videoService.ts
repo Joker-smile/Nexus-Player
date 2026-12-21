@@ -10,6 +10,15 @@ const MULTI_LINE_TTL = 5 * 60 * 1000; // 5 分钟
 // 单源补全超时：任一采集站挂起都不能拖住整轮多源搜索
 const MULTI_LINE_SOURCE_TIMEOUT = 7000;
 const MULTI_LINE_SOURCE_TIMEOUT_FORCE = 4500;
+const LATEST_SOURCE_TIMEOUT = 8000;
+const SEARCH_SOURCE_TIMEOUT = 7000;
+const SEARCH_SOURCE_RETRY_TIMEOUT = 5000;
+const SEARCH_RETRY_DELAY = 250;
+const SEARCH_CACHE_KEY = 'NEXUS_SEARCH_CACHE_V1';
+const SEARCH_CACHE_TTL = 30 * 60 * 1000; // 30 分钟
+const SEARCH_CACHE_MAX_ENTRIES = 12;
+const SEARCH_CACHE_MAX_ITEMS = 40;
+const SEARCH_CACHE_MAX_EPISODES_PER_LINE = 80;
 
 interface LatestCachePayload {
   savedAt: number;
@@ -22,6 +31,45 @@ interface MultiLineCacheItem {
   expiresAt: number;
 }
 
+interface SearchCacheEntry {
+  savedAt: number;
+  signature: string;
+  items: VideoDetail[];
+}
+
+export interface VideoSearchResult {
+  keyword: string;
+  page: number;
+  items: VideoDetail[];
+  totalSources: number;
+  succeededSources: number;
+  failedSources: number;
+  timedOutSources: number;
+  /** 当前结果是否来自本地搜索缓存 */
+  fromCache: boolean;
+  /** 已有部分源成功、部分源失败，结果可能不完整 */
+  partial: boolean;
+  /** 所有启用的视频源均请求失败（例如断网 / 采集站不可达） */
+  networkError: boolean;
+  errorMessage?: string;
+}
+
+export interface SearchVideosOptions {
+  /** 每个新完成的源返回一段渐进结果，便于弱网时先展示已到达的内容 */
+  onPartial?: (progress: VideoSearchResult) => void;
+  /** 跳过本地搜索缓存，强制重新请求全网源 */
+  forceRefresh?: boolean;
+  sourceTimeoutMs?: number;
+  retryTimeoutMs?: number;
+}
+
+interface SourceAttemptResult {
+  ok: boolean;
+  timedOut: boolean;
+  items: VideoDetail[];
+  error?: string;
+}
+
 /**
  * pc_player 核心服务类 (动态读取用户配置的视频源服务)
  */
@@ -29,6 +77,8 @@ export class VideoService {
   private static latestCache: LatestCachePayload | null = null;
   private static multiLineCache = new Map<string, MultiLineCacheItem>();
   private static multiLineInflight = new Map<string, Promise<VideoDetail>>();
+  private static searchCache = new Map<string, SearchCacheEntry>();
+  private static searchCacheLoaded = false;
 
   /**
    * 1. 最近更新视频列表接口
@@ -49,11 +99,16 @@ export class VideoService {
     }
 
     try {
-      // 并发请求所有源，使用最快返回的非空结果，降低首屏等待
+      // 并发请求所有源，使用最快返回的非空结果，降低首屏等待；
+      // 每个源独立超时，避免慢源无限挂起，弱网下也不会瞬间误判为空。
       const tasks = activeSources.map(async source => {
-        const list = await this.fetchMacCmsApi(source, { ac: 'detail', h: '24', pg: String(page) });
-        if (list.length === 0) throw new Error('empty');
-        return list;
+        const attempt = await this.attemptSource(
+          source,
+          { ac: 'detail', h: '24', pg: String(page) },
+          LATEST_SOURCE_TIMEOUT
+        );
+        if (!attempt.ok || attempt.items.length === 0) throw new Error(attempt.error || 'empty');
+        return attempt.items;
       });
 
       let results: VideoDetail[] = [];
@@ -67,23 +122,33 @@ export class VideoService {
       if (page === 1 && deduped.length > 0) {
         this.saveLatestCache(deduped);
       }
+      // 网络异常 / 所有源均失败时，回退到过期的本地缓存，避免已加载内容被清空
+      if (deduped.length === 0 && page === 1) {
+        return this.getCachedLatestUpdates(true);
+      }
       return deduped;
     } catch (err) {
       console.error('[Web视频源] 获取最近更新失败:', err);
-      return [];
+      return page === 1 ? this.getCachedLatestUpdates(true) : [];
     }
   }
 
   /**
    * 同步读取最近更新缓存，用于首屏秒开（stale-while-revalidate）。
+   * @param allowStale 网络失败时允许返回已过期缓存
    */
-  static getCachedLatestUpdates(): VideoDetail[] {
+  static getCachedLatestUpdates(allowStale: boolean = false): VideoDetail[] {
     const signature = this.getSourcesSignature();
-    if (
-      this.latestCache &&
-      Date.now() - this.latestCache.savedAt < LATEST_CACHE_TTL &&
-      this.latestCache.signature === signature
-    ) {
+    const isFresh = (payload: LatestCachePayload | null): payload is LatestCachePayload =>
+      Boolean(
+        payload &&
+        payload.signature === signature &&
+        Array.isArray(payload.data) &&
+        payload.data.length > 0 &&
+        (allowStale || Date.now() - payload.savedAt < LATEST_CACHE_TTL)
+      );
+
+    if (isFresh(this.latestCache)) {
       return this.latestCache.data;
     }
 
@@ -93,13 +158,7 @@ export class VideoService {
       const raw = localStorage.getItem(LATEST_CACHE_KEY);
       if (!raw) return [];
       const parsed: LatestCachePayload = JSON.parse(raw);
-      if (
-        parsed &&
-        Array.isArray(parsed.data) &&
-        parsed.data.length > 0 &&
-        parsed.signature === signature &&
-        Date.now() - parsed.savedAt < LATEST_CACHE_TTL
-      ) {
+      if (isFresh(parsed)) {
         this.latestCache = parsed;
         return parsed.data;
       }
@@ -110,30 +169,183 @@ export class VideoService {
   }
 
   /**
-   * 2. 搜索视频功能接口 (Web 端全网并发搜索)
+   * 2. 搜索视频功能接口 (兼容旧调用方，仅返回结果列表)
    */
   static async searchVideos(keyword: string, page: number = 1): Promise<VideoDetail[]> {
+    const result = await this.searchVideosDetailed(keyword, page);
+    return result.items;
+  }
+
+  /**
+   * 2.1 增强版全网并发搜索：
+   * - 区分「源请求成功但无结果」与「网络/超时失败」，不再把断网误报成搜索为空
+   * - 每个源独立超时，已返回的源先通过 onPartial 渐进展示
+   * - 失败源自动重试一次；全部失败时回退上次成功搜索缓存
+   * - 每次成功搜索写入本地缓存，弱网/断网时仍可展示最近结果
+   */
+  static async searchVideosDetailed(
+    keyword: string,
+    page: number = 1,
+    options: SearchVideosOptions = {}
+  ): Promise<VideoSearchResult> {
     const query = keyword.trim();
     if (!query) {
-      return this.getLatestUpdates(page);
+      const items = await this.getLatestUpdates(page);
+      return {
+        keyword: '',
+        page,
+        items,
+        totalSources: SettingsService.getActiveSources().length,
+        succeededSources: items.length > 0 ? 1 : 0,
+        failedSources: 0,
+        timedOutSources: 0,
+        fromCache: false,
+        partial: false,
+        networkError: false,
+      };
     }
 
     const activeSources = SettingsService.getActiveSources();
-    if (activeSources.length === 0) return [];
+    const signature = this.getSourcesSignature();
+    const timeoutMs = options.sourceTimeoutMs ?? SEARCH_SOURCE_TIMEOUT;
+    const retryTimeoutMs = options.retryTimeoutMs ?? SEARCH_SOURCE_RETRY_TIMEOUT;
 
-    try {
-      const params = { ac: 'detail', wd: query, pg: String(page) };
-      const promises = activeSources.map(source => this.fetchMacCmsApi(source, params));
-      const resultsArrays = await Promise.all(promises);
-      const merged = mergeVideoLists(...resultsArrays);
-
-      // 搜索结果已经聚合了所有源的线路，写入缓存供选片时直接复用
-      merged.forEach(item => this.setMultiLineCache(item));
-      return merged;
-    } catch (err) {
-      console.error('[Web视频源] 搜索视频失败:', err);
-      return [];
+    if (activeSources.length === 0) {
+      return {
+        keyword: query,
+        page,
+        items: [],
+        totalSources: 0,
+        succeededSources: 0,
+        failedSources: 0,
+        timedOutSources: 0,
+        fromCache: false,
+        partial: false,
+        networkError: false,
+        errorMessage: '未配置可用的视频源，请先在设置中启用视频源',
+      };
     }
+
+    const params = { ac: 'detail', wd: query, pg: String(page) };
+    const sourceLists = new Map<string, VideoDetail[]>();
+    const failedSources = new Set<string>();
+    const timedOutSources = new Set<string>();
+    const allSucceeded = new Set<string>();
+    let partialEmittedCount = -1;
+
+    const buildResult = (fromCache = false): VideoSearchResult => {
+      const items = mergeVideoLists(...Array.from(sourceLists.values()));
+      const failed = failedSources.size;
+      const succeeded = allSucceeded.size;
+      return {
+        keyword: query,
+        page,
+        items,
+        totalSources: activeSources.length,
+        succeededSources: succeeded,
+        failedSources: failed,
+        timedOutSources: timedOutSources.size,
+        fromCache,
+        partial: succeeded > 0 && failed > 0,
+        networkError: succeeded === 0 && failed > 0,
+        errorMessage:
+          succeeded === 0 && failed > 0
+            ? timedOutSources.size > 0
+              ? '连接视频源超时，请检查网络后重试'
+              : '网络连接异常，无法访问视频源，请检查网络后重试'
+            : undefined,
+      };
+    };
+
+    const emitPartial = () => {
+      if (!options.onPartial) return;
+      const progress = buildResult(false);
+      if (progress.items.length === partialEmittedCount) return;
+      partialEmittedCount = progress.items.length;
+      options.onPartial(progress);
+    };
+
+    const runSource = async (source: VideoSource, timeout: number): Promise<void> => {
+      const attempt = await this.attemptSource(source, params, timeout);
+      if (attempt.ok) {
+        allSucceeded.add(source.id);
+        failedSources.delete(source.id);
+        timedOutSources.delete(source.id);
+        sourceLists.set(source.id, attempt.items);
+        emitPartial();
+      } else {
+        if (allSucceeded.has(source.id)) return;
+        failedSources.add(source.id);
+        if (attempt.timedOut) timedOutSources.add(source.id);
+      }
+    };
+
+    // 第一轮：所有启用源并发请求
+    await Promise.all(activeSources.map(source => runSource(source, timeoutMs)));
+
+    // 失败源（弱网抖动 / 偶发超时）自动重试一次，避免瞬间返回空结果
+    const retryTargets = activeSources.filter(source => failedSources.has(source.id));
+    if (retryTargets.length > 0) {
+      if (SEARCH_RETRY_DELAY > 0) {
+        await new Promise(resolve => setTimeout(resolve, SEARCH_RETRY_DELAY));
+      }
+      await Promise.all(retryTargets.map(source => runSource(source, retryTimeoutMs)));
+    }
+
+    const finalResult = buildResult(false);
+
+    if (finalResult.items.length > 0) {
+      // 搜索结果已经聚合了所有源的线路，写入缓存供选片时直接复用
+      finalResult.items.forEach(item => this.setMultiLineCache(item));
+      if (!finalResult.networkError) {
+        this.saveSearchCache(query, page, signature, finalResult.items);
+      }
+      return finalResult;
+    }
+
+    // 全部源失败，或部分源失败且没有任何结果：回退上次成功搜索缓存
+    if (finalResult.failedSources > 0) {
+      const cached = this.getCachedSearch(query, page, signature, true);
+      if (cached && cached.length > 0) {
+        return {
+          ...finalResult,
+          items: cached,
+          fromCache: true,
+          partial: false,
+          errorMessage: finalResult.networkError
+            ? '网络异常，当前展示的是上次搜索缓存结果'
+            : '部分视频源请求失败，当前展示的是上次搜索缓存结果',
+        };
+      }
+    }
+
+    return finalResult;
+  }
+
+  /**
+   * 搜索提示用片库索引：聚合最近更新、搜索结果缓存与多线路缓存的标题/类型。
+   */
+  static getSearchSuggestionIndex(extraVideos: VideoDetail[] = []): { title: string; type: string }[] {
+    const seen = new Set<string>();
+    const result: { title: string; type: string }[] = [];
+    const push = (video: VideoDetail) => {
+      const title = (video?.title || '').trim();
+      if (!title) return;
+      const key = normalizeTitle(title);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      result.push({ title, type: video.type || '影视' });
+    };
+
+    (this.latestCache?.data || []).forEach(push);
+    extraVideos.forEach(push);
+    this.multiLineCache.forEach(item => push(item.data));
+    this.ensureSearchCacheLoaded();
+    Array.from(this.searchCache.values())
+      .sort((a, b) => b.savedAt - a.savedAt)
+      .forEach(entry => entry.items.forEach(push));
+
+    return result.slice(0, 120);
   }
 
   /**
@@ -201,9 +413,12 @@ export class VideoService {
     this.latestCache = null;
     this.multiLineCache.clear();
     this.multiLineInflight.clear();
+    this.searchCache.clear();
+    this.searchCacheLoaded = false;
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem(LATEST_CACHE_KEY);
+        localStorage.removeItem(SEARCH_CACHE_KEY);
       } catch (e) {}
     }
   }
@@ -238,6 +453,109 @@ export class VideoService {
     });
   }
 
+  private static getSearchCacheKey(query: string, page: number): string {
+    return `${this.getSourcesSignature()}|${page}|${query.trim().toLowerCase()}`;
+  }
+
+  private static ensureSearchCacheLoaded(): void {
+    if (this.searchCacheLoaded) return;
+    this.searchCacheLoaded = true;
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(SEARCH_CACHE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return;
+      Object.entries(parsed as Record<string, SearchCacheEntry>).forEach(([key, entry]) => {
+        if (
+          entry &&
+          typeof entry.savedAt === 'number' &&
+          typeof entry.signature === 'string' &&
+          Array.isArray(entry.items)
+        ) {
+          this.searchCache.set(key, entry);
+        }
+      });
+    } catch (e) {
+      console.warn('[Web视频源] 读取搜索缓存失败:', e);
+    }
+  }
+
+  private static persistSearchCache(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const payload: Record<string, SearchCacheEntry> = {};
+      Array.from(this.searchCache.entries())
+        .sort((a, b) => b[1].savedAt - a[1].savedAt)
+        .slice(0, SEARCH_CACHE_MAX_ENTRIES)
+        .forEach(([key, entry]) => {
+          payload[key] = entry;
+        });
+      localStorage.setItem(SEARCH_CACHE_KEY, JSON.stringify(payload));
+    } catch (e) {
+      // 存储配额不足：丢弃最旧的一半后重试一次
+      try {
+        const entries = Array.from(this.searchCache.entries()).sort(
+          (a, b) => b[1].savedAt - a[1].savedAt
+        );
+        entries.splice(Math.max(1, Math.ceil(entries.length / 2)));
+        const payload: Record<string, SearchCacheEntry> = {};
+        entries.forEach(([key, entry]) => {
+          payload[key] = entry;
+        });
+        localStorage.setItem(SEARCH_CACHE_KEY, JSON.stringify(payload));
+      } catch (innerErr) {
+        console.warn('[Web视频源] 写入搜索缓存失败:', innerErr);
+      }
+    }
+  }
+
+  private static compactItemsForSearchCache(items: VideoDetail[]): VideoDetail[] {
+    return items.slice(0, SEARCH_CACHE_MAX_ITEMS).map(item => ({
+      ...item,
+      desc: (item.desc || '').slice(0, 160),
+      lines: (item.lines || []).slice(0, 4).map(line => ({
+        sourceName: line.sourceName,
+        episodes: (line.episodes || []).slice(0, SEARCH_CACHE_MAX_EPISODES_PER_LINE),
+      })),
+    }));
+  }
+
+  private static saveSearchCache(query: string, page: number, signature: string, items: VideoDetail[]): void {
+    if (!signature) return;
+    this.ensureSearchCacheLoaded();
+    const key = this.getSearchCacheKey(query, page);
+    this.searchCache.set(key, {
+      savedAt: Date.now(),
+      signature,
+      items: this.compactItemsForSearchCache(items),
+    });
+
+    // 超过上限时移除最旧的条目
+    if (this.searchCache.size > SEARCH_CACHE_MAX_ENTRIES) {
+      const sorted = Array.from(this.searchCache.entries()).sort((a, b) => b[1].savedAt - a[1].savedAt);
+      sorted.slice(SEARCH_CACHE_MAX_ENTRIES).forEach(([oldKey]) => this.searchCache.delete(oldKey));
+    }
+    this.persistSearchCache();
+  }
+
+  private static getCachedSearch(
+    query: string,
+    page: number,
+    signature: string,
+    allowStale: boolean = false
+  ): VideoDetail[] | null {
+    if (!signature) return null;
+    this.ensureSearchCacheLoaded();
+    const key = this.getSearchCacheKey(query, page);
+    const entry = this.searchCache.get(key);
+    if (!entry) return null;
+    if (entry.signature !== signature) return null;
+    if (!allowStale && Date.now() - entry.savedAt > SEARCH_CACHE_TTL) return null;
+    if (!Array.isArray(entry.items) || entry.items.length === 0) return null;
+    return entry.items;
+  }
+
   /**
    * 给任意 Promise 加超时（超时/异常都返回 null），用于多源并发时隔离慢源。
    */
@@ -260,70 +578,151 @@ export class VideoService {
   }
 
   /**
-   * HTTP 请求解析 MacCMS 格式视频源
+   * 带结果状态的超时包装：明确区分超时、成功与失败，并在超时后中止底层请求。
    */
-  private static async fetchMacCmsApi(source: VideoSource, queryParams: Record<string, string>): Promise<VideoDetail[]> {
+  private static withTimeoutResult<T>(
+    task: Promise<T>,
+    ms: number,
+    controller?: AbortController
+  ): Promise<{ timedOut: boolean; value?: T; error?: unknown }> {
+    return new Promise(resolve => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          controller?.abort();
+        } catch (e) {}
+        resolve({ timedOut: true });
+      }, ms);
+      task.then(
+        value => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve({ timedOut: false, value });
+        },
+        error => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve({ timedOut: false, error });
+        }
+      );
+    });
+  }
+
+  private static async attemptSource(
+    source: VideoSource,
+    queryParams: Record<string, string>,
+    timeoutMs: number
+  ): Promise<SourceAttemptResult> {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+    const race = await this.withTimeoutResult(
+      this.requestMacCmsApiOnce(source, queryParams, controller?.signal),
+      timeoutMs,
+      controller
+    );
+
+    if (race.timedOut) {
+      return { ok: false, timedOut: true, items: [], error: 'timeout' };
+    }
+    if (race.error) {
+      return {
+        ok: false,
+        timedOut: false,
+        items: [],
+        error: race.error instanceof Error ? race.error.message : String(race.error),
+      };
+    }
+    return { ok: true, timedOut: false, items: race.value || [] };
+  }
+
+  private static parseMacCmsPayload(raw: unknown): any | null {
+    if (raw && typeof raw === 'object') return raw;
+    if (typeof raw === 'string') {
+      const start = raw.indexOf('{');
+      const end = raw.lastIndexOf('}');
+      if (start === -1 || end <= start) return null;
+      return JSON.parse(raw.substring(start, end + 1));
+    }
+    return null;
+  }
+
+  private static mapMacCmsData(data: any): VideoDetail[] {
+    if (!data || !Array.isArray(data.list)) {
+      throw new Error('视频源返回数据格式异常');
+    }
+    return data.list.map((item: any) => this.formatNativeAppItem(item));
+  }
+
+  /**
+   * 请求单个 MacCMS 源。成功返回列表（可能为空），网络/HTTP/解析异常时抛出错误，
+   * 让上层能够区分「确实没有结果」和「请求失败」。
+   */
+  private static async requestMacCmsApiOnce(
+    source: VideoSource,
+    queryParams: Record<string, string>,
+    signal?: AbortSignal
+  ): Promise<VideoDetail[]> {
     const endpoint = source.url;
-    if (!endpoint) return [];
+    if (!endpoint) throw new Error('视频源地址为空');
     const queryString = new URLSearchParams(queryParams).toString();
     const fullUrl = `${endpoint}?${queryString}`;
 
-    try {
-      let data: any = null;
-
-      if (Capacitor.isNativePlatform()) {
-        try {
-          // 使用原生 HTTP 绕过 CORS 限制
-          const response = await CapacitorHttp.get({
-            url: fullUrl,
-            headers: { 'Accept': 'application/json' }
-          });
-
-          if (typeof response.data === 'string') {
-            const text = response.data;
-            if (text && text.includes('{')) {
-              const cleanJsonStr = text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1);
-              data = JSON.parse(cleanJsonStr);
-            }
-          } else if (typeof response.data === 'object' && response.data !== null) {
-            // Capacitor 已自动解析为对象，直接使用，避免重复序列化
-            data = response.data;
-          }
-        } catch (e) {
-          console.warn('[CapacitorHttp] 原生 GET 异常:', e);
-        }
-      }
-
-      // 如果原生未响应或处于 Web / Electron 环境，使用标准 fetch 降级
-      if (!data) {
-        const isDev = Boolean(import.meta.env.DEV);
-        const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI);
-        let fetchUrl = fullUrl;
-
-        // 网页开发模式下，利用 Vite 配置的 universal proxy 解决跨域
-        if (isDev && !isElectron) {
-          fetchUrl = `/api/proxy?url=${encodeURIComponent(fullUrl)}`;
-        }
-
-        const res = await fetch(fetchUrl, {
-          method: 'GET',
-          headers: { 'Accept': 'application/json' },
+    if (Capacitor.isNativePlatform()) {
+      try {
+        // 使用原生 HTTP 绕过 CORS 限制
+        const response = await CapacitorHttp.get({
+          url: fullUrl,
+          headers: { 'Accept': 'application/json' }
         });
-        if (res.ok) {
-          const text = await res.text();
-          if (text && text.includes('{')) {
-            const cleanJsonStr = text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1);
-            data = JSON.parse(cleanJsonStr);
-          }
+        if (response && typeof response.status === 'number' && response.status >= 400) {
+          throw new Error(`HTTP ${response.status}`);
         }
+        const parsed = this.parseMacCmsPayload(response?.data);
+        if (parsed) return this.mapMacCmsData(parsed);
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        console.warn('[CapacitorHttp] 原生 GET 异常，尝试 fetch 降级:', e);
       }
+    }
 
-      if (data && data.list && Array.isArray(data.list)) {
-        return data.list.map((item: any) => this.formatNativeAppItem(item));
-      }
-      return [];
+    // 如果原生未响应或处于 Web / Electron 环境，使用标准 fetch 降级
+    const isDev = Boolean(import.meta.env.DEV);
+    const isElectron = typeof window !== 'undefined' && Boolean(window.electronAPI);
+    let fetchUrl = fullUrl;
+
+    // 网页开发模式下，利用 Vite 配置的 universal proxy 解决跨域
+    if (isDev && !isElectron) {
+      fetchUrl = `/api/proxy?url=${encodeURIComponent(fullUrl)}`;
+    }
+
+    const res = await fetch(fetchUrl, {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' },
+      signal,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const text = await res.text();
+    const parsed = this.parseMacCmsPayload(text);
+    if (!parsed) {
+      throw new Error('视频源返回内容无法解析');
+    }
+    return this.mapMacCmsData(parsed);
+  }
+
+  /**
+   * HTTP 请求解析 MacCMS 格式视频源（兼容旧调用：失败返回空数组）
+   */
+  private static async fetchMacCmsApi(source: VideoSource, queryParams: Record<string, string>): Promise<VideoDetail[]> {
+    try {
+      const attempt = await this.attemptSource(source, queryParams, 12000);
+      return attempt.ok ? attempt.items : [];
     } catch (err) {
-      console.warn(`[Web视频源] 请求异常 (${fullUrl}):`, err);
+      console.warn(`[Web视频源] 请求异常 (${source.url}):`, err);
       return [];
     }
   }

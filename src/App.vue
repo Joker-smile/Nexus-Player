@@ -50,12 +50,16 @@
         <input
           ref="searchInputRef"
           v-model="searchKeyword"
-          @input="searchKeyword = ($event.target as HTMLInputElement).value"
+          @input="handleSearchInput"
+          @focus="handleSearchFocus"
+          @blur="handleSearchBlur"
           @keydown.enter.prevent="handleEnterSearch"
-          @keydown.up.prevent="searchInputRef?.blur()"
-          @keydown.down.prevent="searchInputRef?.blur()"
+          @keydown.up.prevent="handleSearchKeydown($event, -1)"
+          @keydown.down.prevent="handleSearchKeydown($event, 1)"
+          @keydown.esc.prevent="closeSearchSuggestions"
           type="text"
           placeholder="搜索全网影视、动漫、纪录片..."
+          autocomplete="off"
         />
         <button v-if="searchKeyword" class="clear-btn" @click="clearSearch">✕</button>
         <button
@@ -66,6 +70,97 @@
         >
           {{ searching ? '搜索中...' : '搜索' }}
         </button>
+
+        <!-- 搜索历史与动态搜索提示 -->
+        <div
+          v-if="suggestionsVisible"
+          class="search-suggest-panel"
+          @mousedown.prevent
+        >
+          <template v-if="!searchKeyword.trim()">
+            <template v-if="historySuggestionList.length > 0">
+              <div class="suggest-section-header">
+                <span>🕒 搜索历史</span>
+                <button
+                  type="button"
+                  class="suggest-clear-btn"
+                  @mousedown.prevent.stop="handleClearSearchHistory"
+                >清空历史</button>
+              </div>
+              <div
+                v-for="(item, idx) in historySuggestionList"
+                :key="'history_' + item.text"
+                class="suggest-row"
+                :class="{ active: activeSuggestionIndex === idx }"
+                @mousedown.prevent="applySuggestion(item.text)"
+                @mouseenter="activeSuggestionIndex = idx"
+              >
+                <span class="suggest-icon">🕒</span>
+                <span class="suggest-text">{{ item.text }}</span>
+                <button
+                  type="button"
+                  class="suggest-delete-btn"
+                  title="删除这条搜索历史"
+                  @mousedown.prevent.stop="handleRemoveSearchHistory(item.text)"
+                >✕</button>
+              </div>
+            </template>
+            <template v-if="hotSuggestionList.length > 0">
+              <div class="suggest-section-header">
+                <span>🔥 热门搜索</span>
+              </div>
+              <div
+                v-for="(item, idx) in hotSuggestionList"
+                :key="'hot_' + item.text"
+                class="suggest-row"
+                :class="{ active: activeSuggestionIndex === historySuggestionList.length + idx }"
+                @mousedown.prevent="applySuggestion(item.text)"
+                @mouseenter="activeSuggestionIndex = historySuggestionList.length + idx"
+              >
+                <span class="suggest-icon">🔥</span>
+                <span class="suggest-text">{{ item.text }}</span>
+                <span v-if="item.badge" class="suggest-badge badge-hot">{{ item.badge }}</span>
+              </div>
+            </template>
+          </template>
+
+          <template v-else>
+            <div
+              v-for="(item, idx) in searchKeywordSuggestions"
+              :key="item.kind + '_' + item.text"
+              class="suggest-row"
+              :class="{ active: activeSuggestionIndex === idx, 'is-search-action': item.kind === 'search' }"
+              @mousedown.prevent="applySuggestion(item.text)"
+              @mouseenter="activeSuggestionIndex = idx"
+            >
+              <span class="suggest-icon">{{
+                item.kind === 'search' ? '🔍'
+                  : item.kind === 'history' ? '🕒'
+                  : item.kind === 'video' ? '🎬'
+                  : '🔥'
+              }}</span>
+              <span v-if="item.kind === 'search'" class="suggest-text">
+                搜索「<mark class="suggest-highlight">{{ item.text }}</mark>」
+              </span>
+              <template v-else>
+                <span class="suggest-text">
+                  <span
+                    v-for="(seg, sIdx) in getHighlightSegments(item.text)"
+                    :key="sIdx"
+                  >
+                    <mark v-if="seg.match" class="suggest-highlight">{{ seg.text }}</mark>
+                    <template v-else>{{ seg.text }}</template>
+                  </span>
+                </span>
+                <span
+                  v-if="item.badge"
+                  class="suggest-badge"
+                  :class="'badge-' + item.kind"
+                >{{ item.badge }}</span>
+              </template>
+            </div>
+          </template>
+        </div>
       </div>
 
       <div class="header-actions">
@@ -360,6 +455,34 @@
           </div>
         </div>
 
+        <!-- 搜索网络状态 / 渐进加载 / 重试提示 -->
+        <div
+          v-if="searchKeyword.trim() && (searching || searchStatusNotice)"
+          class="search-status-bar glass-panel"
+          :class="{ 'is-error': Boolean(searchError) && !searching }"
+        >
+          <span class="search-status-text">
+            <template v-if="searching">
+              {{
+                displayedVideoList.length > 0
+                  ? `已找到 ${displayedVideoList.length} 部影片，正在继续搜索更多视频源...`
+                  : '正在搜索全网视频源，弱网环境下可能需要多等待几秒...'
+              }}
+            </template>
+            <template v-else>{{ searchStatusNotice }}</template>
+          </span>
+          <button
+            v-if="searching"
+            class="search-retry-btn"
+            @click="cancelSearch"
+          >停止等待</button>
+          <button
+            v-else-if="searchError || searchPartialNotice"
+            class="search-retry-btn"
+            @click="retrySearch"
+          >🔄 重新搜索</button>
+        </div>
+
         <!-- Loading 动态加载全效动画区 -->
         <div v-if="loading" class="loading-full-wrapper">
           <div class="loading-modal-card glass-panel">
@@ -419,12 +542,19 @@
 
         <!-- 无数据空状态 -->
         <div v-else class="empty-state glass-panel">
-          <div class="empty-icon">📺</div>
-          <h3>{{ selectedVodCategory !== '全部' && !searchKeyword.trim() ? `「${selectedVodCategory}」分类暂无已加载影片` : '未找到相关影视资源' }}</h3>
+          <div class="empty-icon">{{ searchKeyword.trim() && searchError ? '📡' : '📺' }}</div>
+          <h3>{{ emptyStateTitle }}</h3>
           <p v-if="selectedVodCategory !== '全部' && !searchKeyword.trim()">
             <button class="empty-reset-btn" @click="selectedVodCategory = '全部'">查看全部影片</button>
           </p>
+          <p v-else-if="searchKeyword.trim() && searchError">{{ searchError }}</p>
+          <p v-else-if="searchKeyword.trim() && searchPartialNotice">{{ searchPartialNotice }}</p>
           <p v-else>尝试搜索其他关键词，或点击顶部品牌 Logo 返回首页。</p>
+          <button
+            v-if="searchKeyword.trim() && !searching && (searchError || searchPartialNotice)"
+            class="empty-retry-btn"
+            @click="retrySearch"
+          >🔄 重新搜索</button>
         </div>
 
         <!-- 滚动触底自动瀑布流加载指示栏 -->
@@ -461,6 +591,14 @@ import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, shallowRef,
 import type { VideoDetail, VideoEpisode, VideoSourceLine } from './types/video';
 import { VideoService } from './services/videoService';
 import { UserLibraryService, type WatchHistoryItem } from './services/userLibraryService';
+import { SearchHistoryService } from './services/searchHistoryService';
+import {
+  HOT_SEARCH_KEYWORDS,
+  buildSearchSuggestions,
+  splitHighlight,
+  type SearchSuggestion,
+  type HighlightSegment,
+} from './utils/searchSuggestions';
 import type { LiveChannel, LiveCategory } from './types/live';
 import { LiveTvService } from './services/liveTvService';
 import { onImageError } from './utils/image';
@@ -488,6 +626,12 @@ const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'd
 // 响应式状态
 const isElectron = ref(typeof window !== 'undefined' && Boolean(window.electronAPI));
 const searchKeyword = ref('');
+const searchHistoryItems = ref<string[]>(SearchHistoryService.getHistory());
+const suggestionsVisible = ref(false);
+const activeSuggestionIndex = ref(-1);
+const searchError = ref('');
+const searchPartialNotice = ref('');
+const lastSearchQuery = ref('');
 const videoList = shallowRef<VideoDetail[]>([]);
 const loading = ref(false);
 const loadingMore = ref(false);
@@ -764,6 +908,111 @@ watch(vodCategories, (cats) => {
   }
 });
 
+// ---------- 搜索历史与动态提示 ----------
+const searchSuggestionVideos = computed(() => VideoService.getSearchSuggestionIndex(videoList.value));
+
+const historySuggestionList = computed<SearchSuggestion[]>(() =>
+  searchHistoryItems.value.slice(0, 8).map(text => ({ text, kind: 'history', badge: '历史' }))
+);
+
+const hotSuggestionList = computed<SearchSuggestion[]>(() => {
+  const historyKeys = new Set(searchHistoryItems.value.slice(0, 8).map(t => t.toLowerCase()));
+  return HOT_SEARCH_KEYWORDS
+    .filter(item => !historyKeys.has(item.keyword.toLowerCase()))
+    .slice(0, 8)
+    .map(item => ({ text: item.keyword, kind: 'hot' as const, badge: item.badge || '热门' }));
+});
+
+const searchKeywordSuggestions = computed<SearchSuggestion[]>(() =>
+  buildSearchSuggestions({
+    keyword: searchKeyword.value,
+    history: searchHistoryItems.value,
+    videos: searchSuggestionVideos.value,
+    hotKeywords: HOT_SEARCH_KEYWORDS,
+    limit: 9,
+  })
+);
+
+const activeSuggestionList = computed<SearchSuggestion[]>(() => {
+  if (searchKeyword.value.trim()) return searchKeywordSuggestions.value;
+  return [...historySuggestionList.value, ...hotSuggestionList.value];
+});
+
+const searchStatusNotice = computed(() => searchError.value || searchPartialNotice.value);
+
+const emptyStateTitle = computed(() => {
+  if (selectedVodCategory.value !== '全部' && !searchKeyword.value.trim()) {
+    return `「${selectedVodCategory.value}」分类暂无已加载影片`;
+  }
+  if (searchKeyword.value.trim() && searchError.value) return '搜索失败，请检查网络连接';
+  if (searchKeyword.value.trim() && searchPartialNotice.value) return '部分视频源响应异常';
+  return '未找到相关影视资源';
+});
+
+const getHighlightSegments = (text: string): HighlightSegment[] =>
+  splitHighlight(text, searchKeyword.value);
+
+const closeSearchSuggestions = () => {
+  suggestionsVisible.value = false;
+  activeSuggestionIndex.value = -1;
+};
+
+const handleSearchFocus = () => {
+  searchHistoryItems.value = SearchHistoryService.getHistory();
+  suggestionsVisible.value = true;
+  activeSuggestionIndex.value = -1;
+};
+
+const handleSearchBlur = () => {
+  // 延迟关闭，保证鼠标点击提示项/删除按钮时事件先触发
+  setTimeout(() => {
+    suggestionsVisible.value = false;
+    activeSuggestionIndex.value = -1;
+  }, 120);
+};
+
+const handleSearchInput = (e: Event) => {
+  searchKeyword.value = (e.target as HTMLInputElement).value;
+  activeSuggestionIndex.value = -1;
+  suggestionsVisible.value = true;
+};
+
+const handleSearchKeydown = (e: KeyboardEvent, delta: number) => {
+  if (!suggestionsVisible.value || activeSuggestionList.value.length === 0) {
+    searchInputRef.value?.blur();
+    return;
+  }
+  e.preventDefault();
+  const total = activeSuggestionList.value.length;
+  let next = activeSuggestionIndex.value + delta;
+  if (next < 0) next = total - 1;
+  if (next >= total) next = 0;
+  activeSuggestionIndex.value = next;
+};
+
+const applySuggestion = (keyword: string) => {
+  const query = keyword.trim();
+  if (!query) return;
+  searchKeyword.value = query;
+  if (searchInputRef.value) {
+    searchInputRef.value.value = query;
+    searchInputRef.value.blur();
+  }
+  closeSearchSuggestions();
+  void doSearch(1);
+};
+
+const handleRemoveSearchHistory = (keyword: string) => {
+  searchHistoryItems.value = SearchHistoryService.remove(keyword);
+  activeSuggestionIndex.value = -1;
+};
+
+const handleClearSearchHistory = () => {
+  SearchHistoryService.clear();
+  searchHistoryItems.value = [];
+  activeSuggestionIndex.value = -1;
+};
+
 const openFavoritesModal = () => {
   libraryInitialTab.value = 'favorites';
   showLibraryModal.value = true;
@@ -905,6 +1154,9 @@ const switchNavMode = (mode: 'vod' | 'live') => {
       localStorage.setItem('NEXUS_LAST_MODE', mode);
     }
     searchKeyword.value = '';
+    closeSearchSuggestions();
+    searchError.value = '';
+    searchPartialNotice.value = '';
     if (mode === 'live') {
       if (liveChannels.value.length === 0) {
         fetchLiveChannels().then(() => {
@@ -1082,6 +1334,9 @@ const goHome = () => {
   savedVodScrollTop.value = 0;
   closePlayer();
   searchKeyword.value = '';
+  closeSearchSuggestions();
+  searchError.value = '';
+  searchPartialNotice.value = '';
   selectedVodCategory.value = '全部';
   if (currentNavMode.value === 'vod') {
     loadLatestUpdates(1);
@@ -1406,6 +1661,9 @@ const loadLatestUpdates = async (page: number = 1, forceRefresh: boolean = false
     currentPage.value = 1;
     currentSectionTitle.value = '全网最近更新';
     searchKeyword.value = '';
+    searchError.value = '';
+    searchPartialNotice.value = '';
+    closeSearchSuggestions();
 
     try {
       const items = await VideoService.getLatestUpdates(1, forceRefresh);
@@ -1494,23 +1752,36 @@ const getQueryText = (): string => {
 // 软键盘/键盘回车搜索
 const handleEnterSearch = (e: Event) => {
   const target = e.target as HTMLElement;
+  if (suggestionsVisible.value && activeSuggestionIndex.value >= 0) {
+    const item = activeSuggestionList.value[activeSuggestionIndex.value];
+    if (item) {
+      if (target) target.blur();
+      applySuggestion(item.text);
+      return;
+    }
+  }
   if (target) target.blur(); // 软键盘收起
-  doSearch(1);
+  closeSearchSuggestions();
+  void doSearch(1);
 };
 
 // 显式清空搜索
 const clearSearch = () => {
   searchKeyword.value = '';
   if (searchInputRef.value) searchInputRef.value.value = '';
+  searchError.value = '';
+  searchPartialNotice.value = '';
+  activeSuggestionIndex.value = -1;
   loadLatestUpdates(1);
 };
 
 // 搜索视频（带请求序号，避免慢请求覆盖新结果）
-const doSearch = async (page: number = 1) => {
+const doSearch = async (page: number = 1, options: { forceRefresh?: boolean } = {}) => {
   const query = getQueryText();
   if (!query) return; // 避免软键盘 IME 输入法确认 Enter 导致的空关键词回跳首页
 
   const seq = ++searchSeq;
+  closeSearchSuggestions();
 
   // 如果在播放页搜索，自动关闭播放器以展示搜索结果
   if (activeVideo.value) {
@@ -1518,26 +1789,69 @@ const doSearch = async (page: number = 1) => {
   }
 
   if (page === 1) {
+    lastSearchQuery.value = query;
+    searchKeyword.value = query;
+    searchHistoryItems.value = SearchHistoryService.add(query);
     searching.value = true;
     loading.value = true;
     currentPage.value = 1;
     videoList.value = [];
+    searchError.value = '';
+    searchPartialNotice.value = '';
   } else {
     loadingMore.value = true;
   }
   currentSectionTitle.value = `"${query}" 的搜索结果`;
 
   try {
-    const items = await VideoService.searchVideos(query, page);
+    const result = await VideoService.searchVideosDetailed(query, page, {
+      forceRefresh: options.forceRefresh,
+      onPartial: (progress) => {
+        if (seq !== searchSeq || page !== 1) return;
+        if (progress.items.length === 0) return;
+        videoList.value = progress.items;
+        // 任一源先返回结果就立即结束骨架屏，其余慢源继续在后台汇总
+        loading.value = false;
+        if (progress.partial) {
+          searchPartialNotice.value = `已从 ${progress.succeededSources}/${progress.totalSources} 个视频源找到结果，正在继续搜索更多视频源...`;
+        }
+      },
+    });
     if (seq !== searchSeq) return; // 已有更新的搜索请求，丢弃本次结果
 
     if (page === 1) {
-      videoList.value = items;
+      videoList.value = result.items;
+      if (result.errorMessage) {
+        if (result.items.length > 0) {
+          searchPartialNotice.value = result.errorMessage;
+          searchError.value = '';
+        } else {
+          searchError.value = result.errorMessage;
+          searchPartialNotice.value = '';
+        }
+      } else if (result.partial) {
+        searchPartialNotice.value = `部分视频源响应异常（${result.failedSources}/${result.totalSources} 个），结果可能不完整`;
+        searchError.value = '';
+      } else {
+        searchError.value = '';
+        searchPartialNotice.value = '';
+      }
+      if (result.items.length > 0) loading.value = false;
     } else {
-      videoList.value = [...videoList.value, ...items];
+      videoList.value = [...videoList.value, ...result.items];
+      if (result.errorMessage) {
+        showToast(result.errorMessage, 3000);
+      }
     }
   } catch (err) {
     console.error('搜索异常:', err);
+    if (seq === searchSeq) {
+      if (page === 1) {
+        searchError.value = '搜索请求异常，请稍后重试';
+      } else {
+        showToast('加载更多搜索结果失败，请稍后重试', 3000);
+      }
+    }
   } finally {
     if (seq === searchSeq) {
       searching.value = false;
@@ -1545,6 +1859,30 @@ const doSearch = async (page: number = 1) => {
       loadingMore.value = false;
     }
   }
+};
+
+// 弱网下停止等待剩余慢源，保留已渐进展示的结果
+const cancelSearch = () => {
+  searchSeq++;
+  searching.value = false;
+  loading.value = false;
+  loadingMore.value = false;
+  if (videoList.value.length > 0) {
+    searchPartialNotice.value = `已停止等待其余视频源，当前为部分搜索结果`;
+    searchError.value = '';
+  } else {
+    searchPartialNotice.value = '已取消搜索，可点击重新搜索';
+    searchError.value = '';
+  }
+};
+
+// 弱网/失败后强制跳过缓存重新搜索
+const retrySearch = () => {
+  const query = (lastSearchQuery.value || searchKeyword.value || '').trim();
+  if (!query) return;
+  searchKeyword.value = query;
+  if (searchInputRef.value) searchInputRef.value.value = query;
+  void doSearch(1, { forceRefresh: true });
 };
 
 // 选中影片播放（进入独立点播播放页，并记忆首页原滚动位置）
