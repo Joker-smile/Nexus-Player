@@ -214,6 +214,30 @@
   opacity: 0.78;
 }
 
+.suggest-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.suggest-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  border-top-color: var(--accent-primary);
+  animation: suggest-spin 0.7s linear infinite;
+}
+
+@keyframes suggest-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .suggest-text {
   flex: 1;
   min-width: 0;

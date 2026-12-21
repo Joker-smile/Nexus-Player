@@ -131,6 +131,33 @@ describe('VideoService 增强搜索（弱网/超时/缓存回退）', () => {
     expect(result.errorMessage).toContain('超时');
   });
 
+  it('远端实时联想使用轻量 ac=list 请求并返回标题与类型', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(listPayload('图书馆员 第一季')));
+    vi.stubGlobal('fetch', fetchMock);
+    const VideoService = await loadServiceWithSource();
+
+    const partials: unknown[] = [];
+    const items = await VideoService.getRemoteSearchSuggestions('图', {
+      onPartial: list => partials.push(list),
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(decodeURIComponent(String(fetchMock.mock.calls[0][0]))).toContain('ac=list');
+    expect(items).toEqual([{ title: '图书馆员 第一季', type: '连续剧' }]);
+    expect(partials).toHaveLength(1);
+  });
+
+  it('远端联想会缓存结果，避免输入重复关键词时重复请求', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(listPayload('图书馆员')));
+    vi.stubGlobal('fetch', fetchMock);
+    const VideoService = await loadServiceWithSource();
+
+    await VideoService.getRemoteSearchSuggestions('图');
+    await VideoService.getRemoteSearchSuggestions('图');
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('断网时回退到上次成功的搜索缓存', async () => {
     const fetchMock = vi
       .fn()

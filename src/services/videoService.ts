@@ -70,6 +70,25 @@ interface SourceAttemptResult {
   error?: string;
 }
 
+export interface RemoteSuggestionItem {
+  title: string;
+  type: string;
+}
+
+export interface RemoteSuggestionOptions {
+  onPartial?: (items: RemoteSuggestionItem[]) => void;
+  timeoutMs?: number;
+  limit?: number;
+}
+
+interface RemoteSuggestionCacheEntry {
+  savedAt: number;
+  items: RemoteSuggestionItem[];
+}
+
+const SUGGESTION_CACHE_TTL = 2 * 60 * 1000;
+const SUGGESTION_CACHE_MAX_ENTRIES = 80;
+
 /**
  * pc_player 核心服务类 (动态读取用户配置的视频源服务)
  */
@@ -79,6 +98,7 @@ export class VideoService {
   private static multiLineInflight = new Map<string, Promise<VideoDetail>>();
   private static searchCache = new Map<string, SearchCacheEntry>();
   private static searchCacheLoaded = false;
+  private static remoteSuggestionCache = new Map<string, RemoteSuggestionCacheEntry>();
 
   /**
    * 1. 最近更新视频列表接口
@@ -349,6 +369,90 @@ export class VideoService {
   }
 
   /**
+   * 远端实时搜索联想：使用轻量 ac=list 并发查询所有启用源，任一源返回即通过 onPartial 渐进提示。
+   * 仅用于输入框下拉提示，不写入完整搜索缓存；带 2 分钟内存缓存避免重复请求。
+   */
+  static async getRemoteSearchSuggestions(
+    keyword: string,
+    options: RemoteSuggestionOptions = {}
+  ): Promise<RemoteSuggestionItem[]> {
+    const query = keyword.trim();
+    if (!query) return [];
+
+    const limit = Math.max(1, options.limit ?? 10);
+    const cacheKey = query.toLowerCase();
+    const cached = this.remoteSuggestionCache.get(cacheKey);
+    if (cached && Date.now() - cached.savedAt < SUGGESTION_CACHE_TTL) {
+      return cached.items.slice(0, limit);
+    }
+
+    const activeSources = SettingsService.getActiveSources();
+    if (activeSources.length === 0) return [];
+    const timeoutMs = options.timeoutMs ?? 3000;
+    const lowerQuery = query.toLowerCase();
+    const sourceItems = new Map<string, RemoteSuggestionItem[]>();
+
+    const build = (): RemoteSuggestionItem[] => {
+      const seen = new Set<string>();
+      const result: RemoteSuggestionItem[] = [];
+      for (const source of activeSources) {
+        for (const item of sourceItems.get(source.id) || []) {
+          const title = (item.title || '').trim();
+          if (!title) continue;
+          const key = normalizeTitle(title);
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          result.push({ title, type: item.type || '影视' });
+        }
+      }
+      // 标题以关键词开头的优先，其次更短的标题更接近用户想找的片名
+      result.sort((a, b) => {
+        const aStarts = a.title.toLowerCase().startsWith(lowerQuery) ? 0 : 1;
+        const bStarts = b.title.toLowerCase().startsWith(lowerQuery) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return a.title.length - b.title.length;
+      });
+      return result.slice(0, limit);
+    };
+
+    await Promise.all(
+      activeSources.map(async source => {
+        const attempt = await this.attemptSource(
+          source,
+          { ac: 'list', wd: query, pg: '1' },
+          timeoutMs
+        );
+        if (!attempt.ok) return;
+        sourceItems.set(
+          source.id,
+          attempt.items.map(item => ({
+            title: item.title,
+            type: item.type || '影视',
+          }))
+        );
+        options.onPartial?.(build());
+      })
+    );
+
+    const result = build();
+    if (result.length > 0) {
+      this.remoteSuggestionCache.set(cacheKey, {
+        savedAt: Date.now(),
+        items: result,
+      });
+      if (this.remoteSuggestionCache.size > SUGGESTION_CACHE_MAX_ENTRIES) {
+        const sorted = Array.from(this.remoteSuggestionCache.entries()).sort(
+          (a, b) => b[1].savedAt - a[1].savedAt
+        );
+        sorted.slice(SUGGESTION_CACHE_MAX_ENTRIES).forEach(([oldKey]) => {
+          this.remoteSuggestionCache.delete(oldKey);
+        });
+      }
+    }
+    return result;
+  }
+
+  /**
    * 确保选中的视频拥有多线路备份（带 5 分钟缓存与并发去重；forceRefresh 可在播放失败时强制拉取全网其余源）
    */
   static async ensureMultiLineVideo(video: VideoDetail, forceRefresh: boolean = false): Promise<VideoDetail> {
@@ -415,6 +519,7 @@ export class VideoService {
     this.multiLineInflight.clear();
     this.searchCache.clear();
     this.searchCacheLoaded = false;
+    this.remoteSuggestionCache.clear();
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem(LATEST_CACHE_KEY);

@@ -43,6 +43,26 @@ describe('buildSearchSuggestions', () => {
     expect(texts.filter(text => text === '仙逆')).toHaveLength(1);
   });
 
+  it('远端实时联想结果优先展示并附带类型角标', () => {
+    const result = buildSearchSuggestions({
+      keyword: '图',
+      remoteVideos: [
+        { title: '图书馆员 第一季', type: '欧美剧' },
+        { title: '图腾', type: '电影' },
+      ],
+      videos: [{ title: '图兰朵', type: '电影' }],
+      limit: 5,
+    });
+
+    expect(result.slice(0, 3).map(item => item.text)).toEqual([
+      '图书馆员 第一季',
+      '图腾',
+      '图兰朵',
+    ]);
+    expect(result[0].badge).toBe('欧美剧');
+    expect(result[result.length - 1]).toEqual({ text: '图', kind: 'search' });
+  });
+
   it('没有任何命中时仍返回精确搜索入口', () => {
     const result = buildSearchSuggestions({
       keyword: '不存在的片名',

@@ -125,6 +125,10 @@
           </template>
 
           <template v-else>
+            <div v-if="remoteSuggestionLoading" class="suggest-loading-row">
+              <span class="suggest-spinner"></span>
+              <span>正在联想相关影片...</span>
+            </div>
             <div
               v-for="(item, idx) in searchKeywordSuggestions"
               :key="item.kind + '_' + item.text"
@@ -589,7 +593,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, shallowRef, defineAsyncComponent } from 'vue';
 import type { VideoDetail, VideoEpisode, VideoSourceLine } from './types/video';
-import { VideoService } from './services/videoService';
+import { VideoService, type RemoteSuggestionItem } from './services/videoService';
 import { UserLibraryService, type WatchHistoryItem } from './services/userLibraryService';
 import { SearchHistoryService } from './services/searchHistoryService';
 import {
@@ -629,6 +633,8 @@ const searchKeyword = ref('');
 const searchHistoryItems = ref<string[]>(SearchHistoryService.getHistory());
 const suggestionsVisible = ref(false);
 const activeSuggestionIndex = ref(-1);
+const remoteSuggestionVideos = ref<RemoteSuggestionItem[]>([]);
+const remoteSuggestionLoading = ref(false);
 const searchError = ref('');
 const searchPartialNotice = ref('');
 const lastSearchQuery = ref('');
@@ -928,6 +934,7 @@ const searchKeywordSuggestions = computed<SearchSuggestion[]>(() =>
     keyword: searchKeyword.value,
     history: searchHistoryItems.value,
     videos: searchSuggestionVideos.value,
+    remoteVideos: remoteSuggestionVideos.value,
     hotKeywords: HOT_SEARCH_KEYWORDS,
     limit: 9,
   })
@@ -952,15 +959,73 @@ const emptyStateTitle = computed(() => {
 const getHighlightSegments = (text: string): HighlightSegment[] =>
   splitHighlight(text, searchKeyword.value);
 
+let suggestionDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let suggestionRequestSeq = 0;
+
+const resetRemoteSuggestions = () => {
+  suggestionRequestSeq++;
+  if (suggestionDebounceTimer) {
+    clearTimeout(suggestionDebounceTimer);
+    suggestionDebounceTimer = null;
+  }
+  remoteSuggestionVideos.value = [];
+  remoteSuggestionLoading.value = false;
+};
+
+// 防抖请求全网采集站实时联想（支持任意关键词），先到先展示
+const scheduleRemoteSuggestions = (rawKeyword: string) => {
+  const query = rawKeyword.trim();
+  suggestionRequestSeq++;
+  if (suggestionDebounceTimer) {
+    clearTimeout(suggestionDebounceTimer);
+    suggestionDebounceTimer = null;
+  }
+  const seq = suggestionRequestSeq;
+  remoteSuggestionVideos.value = [];
+  if (!query) {
+    remoteSuggestionLoading.value = false;
+    return;
+  }
+  remoteSuggestionLoading.value = true;
+  suggestionDebounceTimer = setTimeout(async () => {
+    suggestionDebounceTimer = null;
+    try {
+      const items = await VideoService.getRemoteSearchSuggestions(query, {
+        timeoutMs: 3000,
+        limit: 10,
+        onPartial: (partial) => {
+          if (seq !== suggestionRequestSeq) return;
+          if (partial.length > 0) {
+            remoteSuggestionVideos.value = partial;
+            remoteSuggestionLoading.value = false;
+          }
+        },
+      });
+      if (seq !== suggestionRequestSeq) return;
+      remoteSuggestionVideos.value = items;
+    } catch (e) {
+      console.warn('[搜索联想] 远端提示获取失败:', e);
+    } finally {
+      if (seq === suggestionRequestSeq) {
+        remoteSuggestionLoading.value = false;
+      }
+    }
+  }, 250);
+};
+
 const closeSearchSuggestions = () => {
   suggestionsVisible.value = false;
   activeSuggestionIndex.value = -1;
+  resetRemoteSuggestions();
 };
 
 const handleSearchFocus = () => {
   searchHistoryItems.value = SearchHistoryService.getHistory();
   suggestionsVisible.value = true;
   activeSuggestionIndex.value = -1;
+  if (searchKeyword.value.trim()) {
+    scheduleRemoteSuggestions(searchKeyword.value);
+  }
 };
 
 const handleSearchBlur = () => {
@@ -975,6 +1040,7 @@ const handleSearchInput = (e: Event) => {
   searchKeyword.value = (e.target as HTMLInputElement).value;
   activeSuggestionIndex.value = -1;
   suggestionsVisible.value = true;
+  scheduleRemoteSuggestions(searchKeyword.value);
 };
 
 const handleSearchKeydown = (e: KeyboardEvent, delta: number) => {
@@ -2278,6 +2344,7 @@ const handleVisibilityChange = () => {
 
 onBeforeUnmount(() => {
   isUnmounted = true;
+  resetRemoteSuggestions();
   flushHistory();
   setImmersive(false);
   if (heroAutoplayTimer) {

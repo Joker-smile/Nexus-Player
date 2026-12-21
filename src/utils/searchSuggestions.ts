@@ -35,7 +35,10 @@ export interface SuggestionVideo {
 export interface BuildSuggestionsParams {
   keyword: string;
   history?: string[];
+  /** 本地片库（按关键词过滤） */
   videos?: SuggestionVideo[];
+  /** 远端采集站实时联想结果（已按关键词检索，不再二次过滤） */
+  remoteVideos?: SuggestionVideo[];
   hotKeywords?: HotSearchKeyword[];
   limit?: number;
 }
@@ -57,6 +60,7 @@ export function buildSearchSuggestions(params: BuildSuggestionsParams): SearchSu
   const keyword = normalizeInput(params.keyword);
   const history = params.history || [];
   const videos = params.videos || [];
+  const remoteVideos = params.remoteVideos || [];
   const hotKeywords = params.hotKeywords || HOT_SEARCH_KEYWORDS;
   const limit = Math.max(1, params.limit ?? 8);
   const seen = new Set<string>();
@@ -83,7 +87,15 @@ export function buildSearchSuggestions(params: BuildSuggestionsParams): SearchSu
   const lower = keyword.toLowerCase();
   const matchLimit = Math.max(1, limit - 1);
 
-  // 1. 当前片库 / 已缓存片库标题命中（最贴近用户当前可播放的内容）
+  // 1. 远端采集站实时联想结果优先展示（支持任意关键词，带类型角标）
+  for (const video of remoteVideos) {
+    if (result.length >= matchLimit) break;
+    const title = normalizeInput(video?.title || '');
+    if (!title) continue;
+    push({ text: title, kind: 'video', badge: video.type || '影视' });
+  }
+
+  // 2. 当前片库 / 已缓存片库标题命中（最贴近用户当前可播放的内容）
   const matchedVideos = videos
     .filter(video => video && normalizeKey(video.title).includes(lower))
     .sort((a, b) => {
@@ -99,7 +111,7 @@ export function buildSearchSuggestions(params: BuildSuggestionsParams): SearchSu
     push({ text: title, kind: 'video', badge: video.type || '影视' });
   }
 
-  // 2. 搜索历史命中
+  // 3. 搜索历史命中
   for (const text of history) {
     if (result.length >= matchLimit) break;
     if (text.toLowerCase().includes(lower)) {
@@ -107,7 +119,7 @@ export function buildSearchSuggestions(params: BuildSuggestionsParams): SearchSu
     }
   }
 
-  // 3. 热门搜索词命中
+  // 4. 热门搜索词命中
   for (const item of hotKeywords) {
     if (result.length >= matchLimit) break;
     if (item.keyword.toLowerCase().includes(lower)) {
@@ -115,7 +127,7 @@ export function buildSearchSuggestions(params: BuildSuggestionsParams): SearchSu
     }
   }
 
-  // 4. 始终提供按当前输入精确搜索的入口
+  // 5. 始终提供按当前输入精确搜索的入口
   result.push({ text: keyword, kind: 'search' });
 
   return result;
