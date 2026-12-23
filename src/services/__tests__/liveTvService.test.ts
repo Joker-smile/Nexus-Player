@@ -74,7 +74,7 @@ describe('M3U 直播源', () => {
     expect(String(fetchMock.mock.calls[0][0])).not.toContain(encodeURIComponent('https://freetv.us.ci/live.m3u'));
   });
 
-  it('M3U 源拉取失败时返回明确错误，不回退到 hd.rip 接口', async () => {
+  it('M3U 源拉取失败时返回明确错误，不会回退其他直播接口', async () => {
     const fetchMock = vi.fn(async (_input: any) => ({
       ok: false,
       status: 404,
@@ -85,7 +85,7 @@ describe('M3U 直播源', () => {
     const { LiveTvService } = await import('../liveTvService');
     await expect(LiveTvService.getChannels(true)).rejects.toThrow('直播源加载失败 (HTTP 404)');
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).not.toContain('hd.rip');
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain('play.php');
   });
 
   it('M3U 内容为空时返回明确错误而不是静默成功', async () => {

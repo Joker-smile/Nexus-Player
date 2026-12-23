@@ -84,7 +84,8 @@ jobs:
   build-macos:
     name: Build macOS DMG
     needs: [verify, prepare-release]
-    runs-on: macos-latest
+    runs-on: macos-14
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -184,6 +185,19 @@ jobs:
           | `.exe` | Windows | 单文件绿色版，双击即用 |
           | `.dmg` | macOS | Mac 安装包，首次打开如遇拦截请右键选择"打开" |
           | `.apk` | Android | 手机/平板安装包（R8 压缩优化） |
+
+          ## 🚀 v1.0.26 更新内容
+
+          ### 📡 全新直播源与 P2P 播放
+          - 默认直播源切换为 freetv M3U 播放列表，设置中可自定义任意 http(s) M3U 地址，留空保存自动恢复默认
+          - M3U 源支持 tvbus:// P2P 协议频道（翡翠台、民视等港台频道），频道列表带 P2P 徽标
+          - Android 客户端内置 TVBus P2P 引擎：点 P2P 频道在原生全屏播放器播放，按返回键退出
+          - 桌面端提示 P2P 频道需要 Android 客户端播放
+          - 移除 hd.rip 直播链路与全部相关代码
+
+          ### 📺 直播体验
+          - 点击失效频道自动尝试相邻频道（连续 4 个失败才提示），不再停留在「刷新直链」页面
+          - TV 遥控器完整支持设置弹窗（屏幕键盘配置直播源地址）、空源状态与频道导航
 
           ## 🚀 v1.0.25 更新内容
 

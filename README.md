@@ -62,7 +62,7 @@
 #### 📺 电视直播
 - **直播收藏「⭐ 常看」**：TV 全屏与手机端都能把频道加入常看分类，收藏独立存储，不污染观看历史；旧版本误写入历史的直播记录会在读取时自动清洗。
 - **遥控器完整支持**：方向键焦点导航、OK 确认、返回语义、菜单键、数字选台与 `CHANNEL_UP/DOWN` 上下台；OK/返回等按键忽略长按连发，避免误触。
-- **hd.rip 主源**：握手与频道直链缓存、频控冷却识别、H.265 解码检测与一键切换 H.264 频道。
+- **M3U 直播源**：频道列表缓存、失效频道自动切换相邻频道、H.265 解码检测与一键切换 H.264 频道。
 
 #### 🧱 工程质量与体验
 - **App.vue 拆分**：TV 遥控交互抽离为 `useTvRemote` composable，样式外置到 `styles/app.css`。
@@ -255,7 +255,7 @@ pc_player/
 │   ├── services/
 │   │   ├── settingsService.ts   # 用户自定义视频源 LocalStorage 持久化服务
 │   │   ├── userLibraryService.ts # 追番与历史记录 LocalStorage 数据持久化服务
-│   │   ├── liveTvService.ts     # 电视直播服务 (hd.rip 主源：握手/直链缓存/频控冷却)
+│   │   ├── liveTvService.ts     # 电视直播服务 (M3U 源：拉取解析/缓存/播放地址)
 │   │   ├── tvRemoteService.ts   # 遥控按键映射与手机返回键语义
 │   │   └── videoService.ts # 跨平台数据请求 (CapacitorHttp 原生隔离) 与多源自动切线
 │   ├── styles/

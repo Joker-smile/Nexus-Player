@@ -300,7 +300,7 @@ export class LiveTvService {
       /^https?:/i.test(rawUrl)
     ) {
       try {
-        const proxyFn = window.electronAPI.getStreamProxyUrl || window.electronAPI.getLiveStreamProxyUrl;
+        const proxyFn = window.electronAPI.getStreamProxyUrl;
         if (proxyFn) return await proxyFn(rawUrl);
       } catch (e) {}
     }

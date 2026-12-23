@@ -9,10 +9,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onMaximizedChange: (callback) => {
     ipcRenderer.on('window-maximized-change', (_event, isMaximized) => callback(isMaximized));
   },
-  initLiveTv: () => ipcRenderer.invoke('hdrip-init'),
-  getLiveChannels: () => ipcRenderer.invoke('hdrip-get-channels'),
-  getLiveStream: (channelId) => ipcRenderer.invoke('hdrip-get-stream', channelId),
-  getLiveStreamProxyUrl: (url) => ipcRenderer.invoke('hdrip-proxy-url', url),
   getStreamProxyUrl: (url) => ipcRenderer.invoke('stream-proxy-url', url),
   openExternal: (url) => ipcRenderer.invoke('open-external', url)
 });

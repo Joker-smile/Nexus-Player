@@ -107,28 +107,13 @@ ipcMain.handle('window-is-maximized', () => {
   return mainWindow ? mainWindow.isMaximized() : false;
 });
 
-// ==================== hd.rip 直播源代理与鉴权模块 ====================
-// Cloudflare 会对 Node https / OkHttp 等非浏览器请求返回 403 JS Challenge。
-// 这里使用独立持久化会话（persist:hdrip）的 Chromium 窗口完成验证，再复用该会话的
-// Chromium 网络栈请求接口与 Cookie；隐藏窗口 9 秒内未自动通过时弹出可见窗口让用户
-// 完成交互式验证，无需改动 hd.rip 的 Cloudflare 配置。
-const HDRIP_ORIGIN = 'https://hd.rip';
-const HDRIP_PARTITION = 'persist:hdrip';
-const HDRIP_HIDDEN_TIMEOUT_MS = 9000;
-const HDRIP_VISIBLE_TIMEOUT_MS = 180000;
-const HDRIP_CHALLENGE_PATTERN = /just a moment|请稍候|attention required|verify you are human|checking your browser|正在验证|验证您是人类|确认您是真人|安全验证|challenge-platform|__cf_chl/i;
-const HDRIP_BLOCKED_PATTERN = /you have been blocked|error 1020|access denied|sorry, you have been blocked|已被阻止|访问被拒绝|访问被阻断/i;
+// ==================== 本地极速直播流代理服务 ====================
+// 解决 Windows Chromium 访问外部 CDN 触发 ERR_CONNECTION_RESET 与 403 跨域阻断问题
+let proxyPort = 0;
+let proxyServer = null;
 
-let hdripSessionUserAgent = '';
-let hdripSessionCookie = '';
-let hdripSessionInitialized = false;
-let hdripVerifyPromise = null;
-let hdripVerifyWindow = null;
-let hdripVerifyWantsPrompt = false;
-
-/** 使用当前 Chromium 的真实版本 UA（去掉 Electron/应用标识），避免 UA 与 TLS/Client Hints 不一致 */
-function getHdripUserAgent() {
-  if (hdripSessionUserAgent) return hdripSessionUserAgent;
+/** 使用当前 Chromium 的真实版本 UA（去掉 Electron/应用标识），避免部分 CDN 拦截 */
+function getBrowserUserAgent() {
   let ua = '';
   try {
     ua = session.defaultSession.getUserAgent() || '';
@@ -136,413 +121,8 @@ function getHdripUserAgent() {
   ua = String(ua)
     .replace(/\s(?:Electron|pc-video-player|NexusPlayer)\/\S+/gi, '')
     .trim();
-  hdripSessionUserAgent = ua || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
-  return hdripSessionUserAgent;
+  return ua || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 }
-
-// 限流保护：hd.rip 对高频请求 play.php 的 IP 会返回 200 + 全零假签名（s=000...），
-// 播放必然 403。触发后进入冷却期，冷却期内不再请求 hd.rip API，避免封禁延长。
-const HDRIP_COOLDOWN_MS = 120000;
-let hdripCooldownUntil = 0;
-function hdripThrottled() {
-  return Date.now() < hdripCooldownUntil;
-}
-function hdripMarkThrottled() {
-  hdripCooldownUntil = Date.now() + HDRIP_COOLDOWN_MS;
-}
-/** 识别频控响应：429 / {"error":"too_many_requests"} / 全零假签名直链 */
-function hdripIsThrottledPayload(statusCode, data) {
-  if (statusCode === 429) return true;
-  try {
-    const json = JSON.parse(data);
-    if (json && json.error === 'too_many_requests') return true;
-    if (json && json.url && /[?&]s=0{16,}/.test(json.url)) return true;
-  } catch (e) {}
-  return false;
-}
-
-function hdripIsChallengeText(text) {
-  return HDRIP_CHALLENGE_PATTERN.test(String(text || ''));
-}
-
-function hdripIsBlockedText(text) {
-  return HDRIP_BLOCKED_PATTERN.test(String(text || ''));
-}
-
-/** 识别 Cloudflare 403/503 验证页（而非业务 JSON） */
-function hdripIsChallengeResponse(res) {
-  if (!res) return false;
-  if (res.challenge) return true;
-  const headers = res.headers;
-  const getHeader = (name) => {
-    if (!headers) return '';
-    if (typeof headers.get === 'function') return headers.get(name) || '';
-    return headers[name] || headers[name.toLowerCase()] || '';
-  };
-  const mitigated = String(getHeader('cf-mitigated')).toLowerCase();
-  const contentType = String(getHeader('content-type')).toLowerCase();
-  const dataText = String(res.data || '');
-  if (hdripIsBlockedText(dataText)) return false;
-  if (mitigated.includes('challenge')) return true;
-  if (res.statusCode === 403 || res.statusCode === 503) {
-    if (contentType.includes('text/html') && res.statusCode === 403) return true;
-    if (hdripIsChallengeText(dataText)) return true;
-  }
-  return false;
-}
-
-function hdripIsBlockedResponse(res) {
-  if (!res) return false;
-  if (res.statusCode !== 403 && res.statusCode !== 503) return false;
-  return hdripIsBlockedText(res.data);
-}
-
-function getHdripSession() {
-  const ses = session.fromPartition(HDRIP_PARTITION);
-  if (!hdripSessionInitialized) {
-    hdripSessionInitialized = true;
-    ses.setUserAgent(getHdripUserAgent());
-    ses.cookies.on('changed', () => {
-      void refreshHdripCookieHeader(ses);
-    });
-  }
-  return ses;
-}
-
-async function refreshHdripCookieHeader(ses) {
-  try {
-    const target = ses || getHdripSession();
-    const cookies = await target.cookies.get({ url: `${HDRIP_ORIGIN}/` });
-    const nowSec = Date.now() / 1000;
-    hdripSessionCookie = cookies
-      .filter((c) => !c.expirationDate || c.expirationDate > nowSec)
-      .map((c) => `${c.name}=${c.value}`)
-      .join('; ');
-  } catch (e) {
-    console.warn('[hd.rip] 同步会话 Cookie 失败:', e.message);
-  }
-  return hdripSessionCookie;
-}
-
-async function hdripCookieNames(ses) {
-  try {
-    const cookies = await (ses || getHdripSession()).cookies.get({ url: `${HDRIP_ORIGIN}/` });
-    const nowSec = Date.now() / 1000;
-    return new Set(
-      cookies
-        .filter((c) => !c.expirationDate || c.expirationDate > nowSec)
-        .map((c) => c.name)
-    );
-  } catch (e) {
-    return new Set();
-  }
-}
-
-async function clearHdripAuthCookies(ses) {
-  const target = ses || getHdripSession();
-  for (const name of ['cf_clearance', 'hdrip_s']) {
-    try {
-      await target.cookies.remove(`${HDRIP_ORIGIN}/`, name);
-    } catch (e) {}
-  }
-  await refreshHdripCookieHeader(target);
-}
-
-function hdripReadPageState(win) {
-  return win.webContents.executeJavaScript(`(function(){
-    try {
-      var bodyText = (document.body && document.body.innerText) || '';
-      return {
-        title: document.title || '',
-        text: bodyText.slice(0, 400),
-        href: location.href || '',
-        ready: document.readyState || ''
-      };
-    } catch (e) {
-      return { title: '', text: '', href: '', ready: '' };
-    }
-  })()`).catch(() => ({ title: '', text: '', href: '', ready: '' }));
-}
-
-function hdripIsVerificationPassed(state, cookieNames) {
-  if (!state || state.ready !== 'complete') return false;
-  if (!/^https:\/\/hd\.rip(?:\/|$)/i.test(state.href || '')) return false;
-  const combined = `${state.title || ''} ${state.text || ''} ${state.href || ''}`;
-  if (hdripIsChallengeText(combined)) return false;
-  return cookieNames.has('hdrip_s');
-}
-
-/** 使用隐藏/弹出 Chromium 窗口完成 Cloudflare 验证 */
-function runHdripVerification(prompt) {
-  return new Promise((resolve) => {
-    const ses = getHdripSession();
-    let settled = false;
-    let hiddenPhase = true;
-    let visibleAt = 0;
-    let pollTimer = null;
-    const startedAt = Date.now();
-    hdripVerifyWantsPrompt = Boolean(prompt);
-
-    const finish = async (success, error) => {
-      if (settled) return;
-      settled = true;
-      if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-      }
-      if (win && !win.isDestroyed()) {
-        try {
-          win.destroy();
-        } catch (e) {}
-      }
-      if (hdripVerifyWindow === win) hdripVerifyWindow = null;
-      hdripVerifyWantsPrompt = false;
-      await refreshHdripCookieHeader(ses);
-      resolve({ success, error });
-    };
-
-    const win = new BrowserWindow({
-      width: 560,
-      height: 760,
-      title: 'hd.rip 安全验证',
-      show: false,
-      autoHideMenuBar: true,
-      backgroundColor: '#0b0f19',
-      webPreferences: {
-        partition: HDRIP_PARTITION,
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-        backgroundThrottling: false
-      }
-    });
-    hdripVerifyWindow = win;
-
-    win.on('closed', () => {
-      if (hdripVerifyWindow === win) hdripVerifyWindow = null;
-      if (!settled) void finish(false, 'hd.rip 安全验证窗口已关闭');
-    });
-
-    win.webContents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:\/\//i.test(url) && !/^https?:\/\/(?:[^/]+\.)?hd\.rip(?:\/|$)/i.test(url)) {
-        shell.openExternal(url);
-      }
-      return { action: 'deny' };
-    });
-
-    win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-      if (isMainFrame && errorCode !== -3 && !settled) {
-        console.warn('[hd.rip] 验证页加载失败:', errorCode, errorDescription, validatedURL);
-      }
-    });
-
-    const showPromptWindow = () => {
-      if (!hiddenPhase || settled) return;
-      hiddenPhase = false;
-      visibleAt = Date.now();
-      try {
-        win.setAlwaysOnTop(true);
-        win.show();
-        win.focus();
-        win.moveTop();
-        win.setAlwaysOnTop(false);
-      } catch (e) {}
-    };
-
-    const check = async () => {
-      if (settled || win.isDestroyed()) return;
-      if (hiddenPhase) {
-        const state = await hdripReadPageState(win);
-        const combined = `${state.title || ''} ${state.text || ''} ${state.href || ''}`;
-        if (hdripIsBlockedText(combined)) {
-          await finish(false, 'hd.rip 上游风控拦截（IP 可能被临时限制），请稍后重试');
-          return;
-        }
-        const names = await hdripCookieNames(ses);
-        if (hdripIsVerificationPassed(state, names)) {
-          await finish(true);
-          return;
-        }
-        if (Date.now() - startedAt >= HDRIP_HIDDEN_TIMEOUT_MS) {
-          const canPrompt = Boolean(prompt) || hdripVerifyWantsPrompt;
-          if (canPrompt) {
-            showPromptWindow();
-          } else {
-            await finish(false, '需要完成 hd.rip 安全验证');
-            return;
-          }
-        }
-      } else {
-        const state = await hdripReadPageState(win);
-        const combined = `${state.title || ''} ${state.text || ''} ${state.href || ''}`;
-        if (hdripIsBlockedText(combined)) {
-          await finish(false, 'hd.rip 上游风控拦截（IP 可能被临时限制），请稍后重试');
-          return;
-        }
-        const names = await hdripCookieNames(ses);
-        if (hdripIsVerificationPassed(state, names)) {
-          await finish(true);
-          return;
-        }
-        if (Date.now() - visibleAt >= HDRIP_VISIBLE_TIMEOUT_MS) {
-          await finish(false, 'hd.rip 安全验证超时');
-          return;
-        }
-      }
-    };
-
-    pollTimer = setInterval(() => {
-      void check();
-    }, 500);
-
-    win.loadURL(`${HDRIP_ORIGIN}/`).catch((e) => {
-      if (!settled) void finish(false, e.message || '无法打开 hd.rip 验证页面');
-    });
-  });
-}
-
-/**
- * 确保存在可用的 hd.rip 浏览器会话。
- * prompt=true 时，隐藏窗口未自动通过会弹出可见验证窗口等待用户完成。
- */
-async function hdripEnsureVerified(options = {}) {
-  const { prompt = true, force = false } = options;
-  const ses = getHdripSession();
-  await refreshHdripCookieHeader(ses);
-  if (!force) {
-    const names = await hdripCookieNames(ses);
-    if (names.has('hdrip_s')) return { success: true };
-  }
-  if (hdripVerifyPromise) {
-    if (prompt) hdripVerifyWantsPrompt = true;
-    return hdripVerifyPromise;
-  }
-  if (force) await clearHdripAuthCookies(ses);
-  hdripVerifyPromise = runHdripVerification(prompt).finally(() => {
-    hdripVerifyPromise = null;
-  });
-  return hdripVerifyPromise;
-}
-
-/** 走 hd.rip 独立持久化会话的 Chromium 网络栈，自动携带 cf_clearance / hdrip_s */
-async function hdripRequest(pathUrl, timeoutMs = 15000) {
-  const fullUrl = pathUrl.startsWith('http') ? pathUrl : `${HDRIP_ORIGIN}${pathUrl}`;
-  const ses = getHdripSession();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    await refreshHdripCookieHeader(ses);
-    const res = await ses.fetch(fullUrl, {
-      method: 'GET',
-      headers: {
-        'Referer': `${HDRIP_ORIGIN}/`,
-        'Accept': 'application/json, text/plain, */*',
-        'Cache-Control': 'no-cache'
-      },
-      credentials: 'include',
-      signal: controller.signal
-    });
-    const data = await res.text();
-    await refreshHdripCookieHeader(ses);
-    return {
-      statusCode: res.status,
-      data,
-      headers: res.headers
-    };
-  } catch (e) {
-    if (e && e.name === 'AbortError') throw new Error('hd.rip 请求超时');
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** API 请求包装：遇到 Cloudflare 拦截时强制刷新会话并只重试一次 */
-async function hdripApiRequest(pathUrl, options = {}) {
-  const { prompt = true } = options;
-  const pre = await hdripEnsureVerified({ prompt, force: false });
-  if (!pre.success) {
-    return {
-      statusCode: 403,
-      data: '',
-      challenge: true,
-      verifyError: pre.error || 'hd.rip 安全验证未完成'
-    };
-  }
-  let res = await hdripRequest(pathUrl);
-  if (hdripIsChallengeResponse(res)) {
-    console.warn('[hd.rip] 接口触发 Cloudflare 验证，刷新浏览器会话后重试');
-    const verified = await hdripEnsureVerified({ prompt, force: true });
-    if (!verified.success) {
-      return { ...res, challenge: true, verifyError: verified.error || 'hd.rip 安全验证未通过' };
-    }
-    res = await hdripRequest(pathUrl);
-  }
-  return res;
-}
-
-ipcMain.handle('hdrip-init', async () => {
-  try {
-    const verified = await hdripEnsureVerified({ prompt: false, force: false });
-    return {
-      success: verified.success,
-      verified: verified.success,
-      needsVerification: !verified.success,
-      cookie: hdripSessionCookie,
-      error: verified.error
-    };
-  } catch (e) {
-    console.error('[hd.rip] 初始化会话失败:', e);
-    return { success: false, error: e.message };
-  }
-});
-
-ipcMain.handle('hdrip-get-channels', async () => {
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      const res = await hdripApiRequest(`${HDRIP_ORIGIN}/api/config.php`, { prompt: true });
-      if (res.verifyError) {
-        console.warn('[hd.rip] 获取频道列表前安全验证失败:', res.verifyError);
-        if (hdripIsBlockedText(res.verifyError)) {
-          return { success: false, blocked: true, error: res.verifyError };
-        }
-        return { success: false, challenge: true, needsVerification: true, error: res.verifyError };
-      }
-      if (hdripIsThrottledPayload(res.statusCode, res.data)) {
-        hdripMarkThrottled();
-        console.warn('[hd.rip] 频道列表请求触发频控，进入冷却');
-        return { success: false, throttled: true, error: 'hd.rip 限流冷却中' };
-      }
-      if (hdripIsBlockedResponse(res)) {
-        console.warn('[hd.rip] 频道列表被上游风控拦截');
-        return { success: false, blocked: true, error: 'hd.rip 上游风控拦截（可能触发限流/封禁），请稍后重试' };
-      }
-      if (hdripIsChallengeResponse(res)) {
-        console.warn('[hd.rip] 频道列表仍被 Cloudflare 拦截');
-        return { success: false, challenge: true, needsVerification: true, error: 'hd.rip 安全验证未通过，请稍后重试' };
-      }
-      let json = null;
-      try {
-        json = JSON.parse(res.data);
-      } catch (e) {}
-      if (json && Array.isArray(json.channels) && json.channels.length > 0) {
-        return { success: true, channels: json.channels };
-      }
-      console.warn(`[hd.rip] 获取频道列表响应异常 (尝试 ${attempt}/2):`, res.statusCode, String(res.data || '').slice(0, 120));
-      if (attempt < 2) await new Promise(r => setTimeout(r, 300));
-    } catch (e) {
-      console.warn(`[hd.rip] 获取频道列表失败 (尝试 ${attempt}/2):`, e.message);
-      if (attempt === 2) return { success: false, error: e.message };
-      await new Promise(r => setTimeout(r, 300));
-    }
-  }
-  return { success: false, error: '获取频道列表失败' };
-});
-
-// ==================== 本地极速直播流代理服务 ====================
-// 解决 Windows Chromium 访问外部 CDN 触发 ERR_CONNECTION_RESET 与 403 跨域阻断问题
-let proxyPort = 0;
-let proxyServer = null;
 
 function isPrivateHost(hostname) {
   const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
@@ -580,14 +160,6 @@ function isSafeProxyTarget(rawUrl) {
 // 本地代理的 keep-alive 连接池：点播动辄数百个分片，复用连接省去每个分片的 TCP/TLS 握手
 const streamAgentHttp = new http.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 16 });
 const streamAgentHttps = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 16 });
-// 公开 IPTV 源大量存在证书过期/域名不匹配，非 hd.rip 主机放宽校验；
-// 访问 hd.rip 仍使用严格校验的 streamAgentHttps，避免会话 Cookie 遭中间人窃取。
-const streamAgentHttpsInsecure = new https.Agent({
-  keepAlive: true,
-  keepAliveMsecs: 30000,
-  maxSockets: 16,
-  rejectUnauthorized: false
-});
 
 const MAX_STREAM_REDIRECTS = 4;
 
@@ -599,28 +171,18 @@ async function pipeUpstream(req, res, targetUrl, redirectsLeft) {
   }
 
   const u = new URL(targetUrl);
-  const isHdripHost = /(^|\.)hd\.rip$/i.test(u.hostname);
   const headers = {
-    'User-Agent': isHdripHost
-      ? getHdripUserAgent()
-      : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+    'User-Agent': getBrowserUserAgent(),
     'Accept': '*/*',
-    // 防盗链 CDN 通常要求 Referer 与资源自身同源；hd.rip 直链固定为其站点
-    'Referer': isHdripHost ? 'https://hd.rip/' : `${u.protocol}//${u.host}/`
+    // 防盗链 CDN 通常要求 Referer 与资源自身同源
+    'Referer': `${u.protocol}//${u.host}/`
   };
   // 透传 Range，可用性探测只需分片首包，避免下载完整视频分片
   if (req.headers.range) headers['Range'] = req.headers.range;
   if (req.headers['if-range']) headers['If-Range'] = req.headers['if-range'];
-  if (isHdripHost) {
-    // 每次从独立会话实时读取完整 Cookie（含 cf_clearance / hdrip_s），而不是只缓存 hdrip_s
-    const cookie = await refreshHdripCookieHeader(getHdripSession());
-    if (cookie) headers['Cookie'] = cookie;
-  }
 
   const client = u.protocol === 'https:' ? https : http;
-  const agent = u.protocol === 'https:'
-    ? (isHdripHost ? streamAgentHttps : streamAgentHttpsInsecure)
-    : streamAgentHttp;
+  const agent = u.protocol === 'https:' ? streamAgentHttps : streamAgentHttp;
 
   const proxyReq = client.request({
     hostname: u.hostname,
@@ -787,7 +349,6 @@ function buildProxyUrl(rawUrl) {
 }
 
 // 直播直链代理（直播链路使用）
-ipcMain.handle('hdrip-proxy-url', (_event, rawUrl) => buildProxyUrl(rawUrl));
 // 通用视频流代理接口（点播 m3u8/ts 复用同一本地代理，绕开 WebView 直连 CDN 的 RESET/403）
 ipcMain.handle('stream-proxy-url', (_event, rawUrl) => buildProxyUrl(rawUrl));
 
@@ -807,97 +368,9 @@ ipcMain.handle('open-external', (_event, url) => {
   }
 });
 
-ipcMain.handle('hdrip-get-stream', async (_event, channelId) => {
-  // 冷却期内直接快速失败，不再打 API（渲染层会走缓存/备用源容灾）
-  if (hdripThrottled()) {
-    return { success: false, throttled: true, error: 'hd.rip 限流冷却中，请稍后再试' };
-  }
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      const res = await hdripApiRequest(`${HDRIP_ORIGIN}/api/play.php?id=${encodeURIComponent(channelId)}`, { prompt: true });
-      if (res.verifyError) {
-        console.warn(`[hd.rip] 频道 ${channelId} 安全验证失败:`, res.verifyError);
-        if (hdripIsBlockedText(res.verifyError)) {
-          return { success: false, blocked: true, error: res.verifyError };
-        }
-        return { success: false, challenge: true, needsVerification: true, error: res.verifyError };
-      }
-
-      // 频控假签名：立即冷却并返回，不重试（重试只会加重封禁）
-      if (hdripIsThrottledPayload(res.statusCode, res.data)) {
-        hdripMarkThrottled();
-        console.warn(`[hd.rip] 触发频控（频道 ${channelId}），进入 ${HDRIP_COOLDOWN_MS / 1000}s 冷却`);
-        return { success: false, throttled: true, error: 'hd.rip 限流冷却中，请稍后再试' };
-      }
-      if (hdripIsBlockedResponse(res)) {
-        console.warn(`[hd.rip] 频道 ${channelId} 被上游风控拦截`);
-        return { success: false, blocked: true, error: 'hd.rip 上游风控拦截（可能触发限流/封禁），请稍后重试' };
-      }
-      if (hdripIsChallengeResponse(res)) {
-        console.warn(`[hd.rip] 频道 ${channelId} 仍被 Cloudflare 拦截`);
-        return { success: false, challenge: true, needsVerification: true, error: 'hd.rip 安全验证未通过，请稍后重试' };
-      }
-
-      let json = null;
-      try {
-        json = JSON.parse(res.data);
-      } catch (e) {}
-
-      // 如果返回了包含 url 的有效直链数据
-      if (json && json.url) {
-        const proxiedUrl = (proxyPort && isSafeProxyTarget(json.url))
-          ? `http://127.0.0.1:${proxyPort}/live?url=${encodeURIComponent(json.url)}&token=${proxyToken}`
-          : json.url;
-        return {
-          success: true,
-          data: {
-            ...json,
-            rawUrl: json.url,
-            url: proxiedUrl
-          }
-        };
-      }
-
-      console.warn(`[hd.rip] 频道 ${channelId} 直链未就绪 (尝试 ${attempt}/2):`, res.statusCode, String(res.data || '').slice(0, 120));
-      if (attempt < 2) await new Promise(r => setTimeout(r, 300));
-    } catch (e) {
-      console.warn(`[hd.rip] 频道 ${channelId} 请求异常 (尝试 ${attempt}/2):`, e.message);
-      if (attempt === 2) {
-        return { success: false, error: e.message };
-      }
-      await new Promise(r => setTimeout(r, 300));
-    }
-  }
-  return { success: false, error: '获取频道直链失败，请重试' };
-});
-
 app.whenReady().then(() => {
-  // 初始化 hd.rip 独立持久化会话并同步已有 Cookie
-  const hdripSes = getHdripSession();
-  void refreshHdripCookieHeader(hdripSes);
   // 启动本地直播流加速代理服务
   startLocalStreamProxy();
-  // 自动保留与补齐 hd.rip 切片防盗链签名参数，杜绝 TS 分片 404
-  let lastHdripStreamQuery = '';
-  session.defaultSession.webRequest.onBeforeRequest(
-    { urls: ['*://hd.rip/*'] },
-    (details, callback) => {
-      try {
-        if (details.url.includes('/stream/') && details.url.includes('.m3u8') && details.url.includes('?')) {
-          lastHdripStreamQuery = details.url.slice(details.url.indexOf('?'));
-        } else if (
-          details.url.includes('/stream/') &&
-          (details.url.endsWith('.ts') || details.url.includes('.ts?') || details.url.endsWith('.m4s')) &&
-          !details.url.includes('?') &&
-          lastHdripStreamQuery
-        ) {
-          return callback({ redirectURL: details.url + lastHdripStreamQuery });
-        }
-      } catch (e) {}
-      callback({});
-    }
-  );
-
   // 拦截全局 HTTP/HTTPS 请求，伪造/修改 Header 绕过视频 CDN 防盗链
   session.defaultSession.webRequest.onBeforeSendHeaders(
     { urls: ['*://*/*'] },
@@ -916,13 +389,8 @@ app.whenReady().then(() => {
         delete requestHeaders['referer'];
       }
 
-      // 如果是 hd.rip 站内直链，强制补充 Referer；Cookie 由 hd.rip 独立会话负责，不能覆盖
-      if (/^https?:\/\/(?:[^/]+\.)?hd\.rip(?:\/|$)/i.test(details.url)) {
-        requestHeaders['Referer'] = 'https://hd.rip/';
-      }
-
       // 伪装浏览器 User-Agent，防止部分 CDN 屏蔽包含 Electron 标志的请求
-      requestHeaders['User-Agent'] = getHdripUserAgent();
+      requestHeaders['User-Agent'] = getBrowserUserAgent();
       
       callback({ cancel: false, requestHeaders });
     }
@@ -949,9 +417,8 @@ app.whenReady().then(() => {
   // 仅对视频流/直播域名放行不受信任证书，避免全局信任所有 HTTPS 站点
   app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
     event.preventDefault();
-    const isHdripHost = /^https:\/\/([^/]+\.)?hd\.rip\//i.test(url);
     const isStreamResource = /\.(m3u8|ts|mp4|m4s|flv|mkv|mp3|aac)(\?|#|$)/i.test(url);
-    callback(isHdripHost || isStreamResource);
+    callback(isStreamResource);
   });
 
   createWindow();

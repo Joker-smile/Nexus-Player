@@ -191,9 +191,7 @@ const resolveElectronStreamUrl = async (rawUrl: string): Promise<string> => {
   try {
     const proxied = api.getStreamProxyUrl
       ? await api.getStreamProxyUrl(rawUrl)
-      : api.getLiveStreamProxyUrl
-        ? await api.getLiveStreamProxyUrl(rawUrl)
-        : rawUrl;
+      : rawUrl;
     return proxied || rawUrl;
   } catch (e) {
     return rawUrl; // 代理不可用时回退直连

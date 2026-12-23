@@ -114,18 +114,18 @@ describe('play url helpers', () => {
   });
 
   it('unwrapStreamProxyUrl 正确剥离 Electron 与 Vite 代理外衣', () => {
-    const raw = 'https://hd.rip/stream/AnimalPlanet/playlist.m3u8?tid=1&s=abc';
+    const raw = 'https://cdn.example.com/stream/AnimalPlanet/playlist.m3u8?tid=1&s=abc';
     const electronProxy = `http://127.0.0.1:54321/live?url=${encodeURIComponent(raw)}&token=tok`;
     const viteQueryProxy = `/api/proxy?url=${encodeURIComponent(raw)}`;
-    const vitePathProxy = '/api/proxy/https/hd.rip/stream/test.m3u8?s=1';
+    const vitePathProxy = '/api/proxy/https/cdn.example.com/stream/test.m3u8?s=1';
 
     expect(unwrapStreamProxyUrl(electronProxy)).toBe(raw);
     expect(unwrapStreamProxyUrl(viteQueryProxy)).toBe(raw);
-    expect(unwrapStreamProxyUrl(vitePathProxy)).toBe('https://hd.rip/stream/test.m3u8?s=1');
+    expect(unwrapStreamProxyUrl(vitePathProxy)).toBe('https://cdn.example.com/stream/test.m3u8?s=1');
   });
 
   it('isHlsStreamUrl 能识别本地代理包装的 m3u8、直链 m3u8 及无后缀直播流', () => {
-    const raw = 'https://hd.rip/stream/AnimalPlanet/playlist.m3u8?tid=1&s=abc';
+    const raw = 'https://cdn.example.com/stream/AnimalPlanet/playlist.m3u8?tid=1&s=abc';
     const electronProxy = `http://127.0.0.1:54321/live?url=${encodeURIComponent(raw)}&token=tok`;
 
     expect(isHlsStreamUrl(electronProxy, true)).toBe(true);

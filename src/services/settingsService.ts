@@ -10,7 +10,7 @@ const SOURCES_VERSION_KEY = 'NEXUS_PLAYER_VIDEO_SOURCES_VERSION';
 const LIVE_SOURCE_URL_KEY = 'NEXUS_PLAYER_LIVE_SOURCE_URL';
 const SOURCES_VERSION = 2;
 
-/** 默认 M3U 直播源地址（未保存自定义地址时自动使用，不再回退 hd.rip） */
+/** 默认 M3U 直播源地址（未保存自定义地址时自动使用） */
 export const DEFAULT_LIVE_SOURCE_URL = 'https://freetv.us.ci/live.m3u';
 
 export function isValidLiveSourceUrl(url: string): boolean {
