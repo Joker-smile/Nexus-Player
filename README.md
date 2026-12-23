@@ -14,9 +14,7 @@
 
 ![视频源配置效果图](assets/settings.png)
 
-![主界面效果图](assets/home.jpg)
-
-![播放界面效果图](assets/player.png)
+![主界面效果图](assets/home.png)
 
 ## 📦 官方 Releases 下载与安装包说明
 本项目已全面接入 GitHub Actions CI/CD 流水线，每次更新代码都会自动触发云端构建，并将最新产物推送到 [GitHub Releases 页面](https://github.com/Joker-smile/Nexus-Player/releases)。您可直接前往下载。
