@@ -27,27 +27,41 @@ export class TvRemoteService {
   private static isInitialized = false;
 
   /**
-   * 是否为电视设备（Android TV / 电视盒子）。
-   * 电视 WebView 没有触摸屏，navigator.maxTouchPoints 为 0；手机/平板则为 1 以上。
+   * 是否为电视设备（Android TV / 电视盒子）。结果缓存，判定策略：
+   * 1) UA 命中 TV 关键词 → TV；
+   * 2) 具备触摸能力（触摸点 / ontouchstart）→ 手机/平板；
+   * 3) 无触摸但有鼠标指针（pointer:fine，桌面浏览器/模拟器）→ 非 TV；
+   * 4) 既无触摸也无任何指针（TV WebView 典型特征）→ TV。
    * 仅原生端生效，桌面 Electron 与浏览器不受影响。
    */
+  private static tvDeviceCache: boolean | null = null;
+
   public static isTvDevice(): boolean {
     if (typeof window === 'undefined' || !Capacitor.isNativePlatform()) return false;
+    if (this.tvDeviceCache !== null) return this.tvDeviceCache;
+
+    let result = false;
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
-    // 常见电视 / 盒子 UA 兜底（部分设备会错误上报触摸点）
     if (/(Android TV|GoogleTV|Google TV|BRAVIA|AFT[A-Z0-9]|NVIDIA SHIELD|SHIELD Android TV|MiBOX|Mi TV|MIBOX|Leanback|TV Box)/i.test(ua)) {
-      return true;
+      result = true;
+    } else {
+      const hasTouch =
+        (typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0) > 0 ||
+        ('ontouchstart' in window);
+      if (!hasTouch) {
+        try {
+          const coarse = window.matchMedia('(pointer: coarse)').matches;
+          const fine = window.matchMedia('(pointer: fine)').matches;
+          // 无触摸且没有任何指针输入（TV WebView 典型特征）才判为 TV；
+          // 模拟器等带鼠标（pointer:fine）的环境保持普通手机界面
+          result = !coarse && !fine;
+        } catch (e) {
+          result = false;
+        }
+      }
     }
-    const maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0;
-    // 原生 Android 且无触摸点 → 电视 / 盒子
-    if (maxTouchPoints === 0) return true;
-    // 少数电视 WebView 会错误上报 1 个触摸点：没有粗指针也没有精确指针时仍判定为电视
-    try {
-      const coarse = window.matchMedia('(pointer: coarse)').matches;
-      const fine = window.matchMedia('(pointer: fine)').matches;
-      if (!coarse && !fine) return true;
-    } catch (e) {}
-    return false;
+    this.tvDeviceCache = result;
+    return result;
   }
 
   /**

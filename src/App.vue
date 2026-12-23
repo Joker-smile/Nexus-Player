@@ -817,8 +817,14 @@ const handleSettingsSaved = () => {
   }
   syncLiveCategories();
   void fetchLiveChannels(true).then(() => {
-    if (wasLiveMode && currentNavMode.value === 'live' && filteredLiveChannels.value.length > 0) {
-      playLiveChannel(filteredLiveChannels.value[0]);
+    const count = liveChannels.value.length;
+    if (count > 0) {
+      showToast(`📡 已切换直播源，加载 ${count} 个频道`, 2600);
+    }
+    // 自动起播只选直连频道，P2P 频道（引擎冷启动慢/受限网络不可用）留给用户手动选择
+    const first = filteredLiveChannels.value.find(c => !c.isP2p);
+    if (wasLiveMode && currentNavMode.value === 'live' && first) {
+      playLiveChannel(first);
     }
   });
 };
@@ -1316,12 +1322,16 @@ const switchNavMode = (mode: 'vod' | 'live') => {
     if (mode === 'live') {
       if (liveChannels.value.length === 0) {
         fetchLiveChannels().then(() => {
-          if (currentNavMode.value === 'live' && filteredLiveChannels.value.length > 0 && !activeVideo.value) {
-            playLiveChannel(filteredLiveChannels.value[0]);
+          const first = filteredLiveChannels.value.find(c => !c.isP2p);
+          if (currentNavMode.value === 'live' && first && !activeVideo.value) {
+            playLiveChannel(first);
           }
         });
       } else if (filteredLiveChannels.value.length > 0 && !activeVideo.value) {
-        playLiveChannel(filteredLiveChannels.value[0]);
+        const first = filteredLiveChannels.value.find(c => !c.isP2p);
+        if (first) {
+          playLiveChannel(first);
+        }
       }
     } else {
       if (videoList.value.length === 0) {
@@ -1476,23 +1486,26 @@ const switchToH264Channel = () => {
   const currentId = currentLiveChannel.value.id;
   const codec = currentLiveChannel.value.codec;
   const preferH264 = (c: LiveChannel) => !c.codec || !/h\.?265|hevc|hvc1|hev1/i.test(c.codec);
+  // 自动换台只跳直连频道：P2P 频道引擎冷启动慢、受限网络下必然失败，
+  // 自动循环会反复拉起原生全屏播放页，造成"闪屏/卡死"观感
+  const autoEligible = (c: LiveChannel) => !c.isP2p;
   const start = Math.max(0, list.findIndex(c => c.id === currentId));
   let candidate: LiveChannel | null = null;
   if (codec && !preferH264(currentLiveChannel.value)) {
     // HEVC 被禁播场景：优先找 H.264 频道
     for (let step = 1; step <= list.length; step++) {
       const c = list[(start + step) % list.length];
-      if (c.id !== currentId && preferH264(c)) { candidate = c; break; }
+      if (c.id !== currentId && preferH264(c) && autoEligible(c)) { candidate = c; break; }
     }
   }
   if (!candidate) {
     for (let step = 1; step <= list.length; step++) {
       const c = list[(start + step) % list.length];
-      if (c.id !== currentId) { candidate = c; break; }
+      if (c.id !== currentId && autoEligible(c)) { candidate = c; break; }
     }
   }
   if (!candidate) {
-    showToast('当前分类下没有其他可尝试的频道，请切换其他分类再试', 3000);
+    showToast('当前分类下没有可自动尝试的直连频道（P2P 频道请手动选择播放）', 3200);
     return;
   }
   showToast(`频道不可用，正在尝试其他频道：${candidate.name}`, 2600);
@@ -1526,7 +1539,8 @@ const handleRefreshLiveStream = async (manualOrEvent?: boolean | Event) => {
     // 同时不递增 liveStreamVersion，保留组件内的 liveRetryCount 防止无限重连。
     liveReloadSeq.value++;
     savePlayingState();
-    showToast(`✅ 直链刷新成功`, 2000);
+    // M3U 源播放地址固定，"刷新"只代表重新取到地址；真正是否可播由起播看门狗判定，不再虚报成功
+    showToast(`已重新获取 [${targetChannel.name}] 直链，正在尝试播放...`, 2000);
   } catch (err: any) {
     console.error('[Live] 强制刷新直链失败:', err);
     const msg = err?.message || '刷新直链失败，请稍后重试';
@@ -2458,19 +2472,22 @@ onMounted(() => {
   }
 
   const restored = isTvDevice ? false : restorePlayingState();
-  if (restored && isLivePlayback.value && currentLiveChannel.value) {
-    // 会话恢复的直播直链可能带有旧端口或过期签名，启动时主动重新拉取有效直链
+  if (restored && isLivePlayback.value && currentLiveChannel.value && !currentLiveChannel.value.isP2p) {
+    // 会话恢复的直播直链可能带有旧端口或过期签名，启动时主动重新拉取有效直链；
+    // P2P 频道不自动恢复（避免启动即拉起原生全屏页）
     playLiveChannel(currentLiveChannel.value);
   }
   fetchLiveChannels().then(() => {
-    // 只有用户上次停留在直播模式时才自动播放首个频道，尊重“影视点播”偏好
+    // 只有用户上次停留在直播模式时才自动播放首个频道，尊重“影视点播”偏好；
+    // 自动起播只选直连频道，P2P 频道留给用户手动选择
+    const first = filteredLiveChannels.value.find(c => !c.isP2p);
     if (
       !restored &&
       currentNavMode.value === 'live' &&
-      filteredLiveChannels.value.length > 0 &&
+      first &&
       !activeVideo.value
     ) {
-      playLiveChannel(filteredLiveChannels.value[0]);
+      playLiveChannel(first);
     }
   });
 

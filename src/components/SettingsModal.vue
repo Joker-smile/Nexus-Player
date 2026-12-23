@@ -18,7 +18,7 @@
             v-model="liveSourceUrl"
             type="url"
             class="live-source-input"
-            placeholder="https://freetv.us.ci/live.m3u"
+            placeholder="https://freetv.us.ci/tvbus.m3u"
             :readonly="tvKeyboardOpen"
             @keydown.enter.prevent="saveSettings"
           />
@@ -43,8 +43,9 @@
           >✨ 恢复默认地址</button>
         </div>
         <p class="field-hint">
-          默认使用 {{ DEFAULT_LIVE_SOURCE_URL }}（M3U 播放列表）；可填写其他 http(s) M3U 地址替换，留空保存将恢复默认直播源。
-          遥控器可按 OK 进入「编辑地址」。P2P 频道源示例：https://freetv.us.ci/tvbus.m3u（tvbus 协议，需 Android 客户端内置引擎播放）。
+          默认使用 {{ DEFAULT_LIVE_SOURCE_URL }}（FreeTV P2P 台标源，含港台等 P2P 频道，需设备支持 UDP 直连）；
+          可填写其他 http(s) M3U 地址替换（直连源示例：https://freetv.us.ci/live.m3u），留空保存将恢复默认直播源。
+          遥控器可按 OK 进入「编辑地址」。模拟器/受限网络下 P2P 频道可能无法播放，请改用直连源。
         </p>
         <p v-if="formError" class="field-error">{{ formError }}</p>
 

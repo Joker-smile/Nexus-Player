@@ -84,6 +84,9 @@ jobs:
   build-macos:
     name: Build macOS DMG
     needs: [verify, prepare-release]
+    # 免费套餐的私有仓库没有 macOS runner（排队/报「不支持配置 macos-14-arm64-us-default」）。
+    # 需要构建 DMG 时，在仓库 Settings → Secrets and variables → Actions 添加变量 ENABLE_MACOS_BUILD=true。
+    if: vars.ENABLE_MACOS_BUILD == 'true'
     runs-on: macos-14
     timeout-minutes: 30
     permissions:
@@ -164,9 +167,15 @@ jobs:
           gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" --clobber apks/*.apk
 
   # 三端安装包就绪后发布 Release（草稿 → 正式，写入完整更新说明）
+  # macOS 未启用时（job skipped）照常发布 Windows + Android 安装包
   finalize-release:
     name: Publish release
     needs: [build-windows, build-macos, build-android]
+    if: >-
+      always() &&
+      needs.build-windows.result == 'success' &&
+      needs.build-android.result == 'success' &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -177,15 +186,18 @@ jobs:
         run: echo "VERSION=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
       - name: Write release notes
         run: |
-          cat > notes.md <<'NOTES_EOF'
-          ## 📦 安装包下载
-
+          cat > table.md <<'TBL_EOF'
           | 文件 | 平台 | 说明 |
           |------|------|------|
           | `.exe` | Windows | 单文件绿色版，双击即用 |
-          | `.dmg` | macOS | Mac 安装包，首次打开如遇拦截请右键选择"打开" |
-          | `.apk` | Android | 手机/平板安装包（R8 压缩优化） |
-
+          TBL_EOF
+          if [ "${{ needs.build-macos.result }}" = "success" ]; then
+            echo '| `.dmg` | macOS | Mac 安装包，首次打开如遇拦截请右键选择"打开" |' >> table.md
+          else
+            echo '> macOS 安装包本次未构建（仓库未启用 macOS runner，启用方式见 build.yml 注释）' >> table.md
+          fi
+          echo '| `.apk` | Android | 手机/平板安装包（R8 压缩优化） |' >> table.md
+          cat > body.md <<'NOTES_EOF'
           ## 🚀 v1.0.26 更新内容
 
           ### 📡 全新直播源与 P2P 播放
@@ -389,6 +401,7 @@ jobs:
           - ABR 自动码率、HLS 指数退避重试、卡顿看门狗
           - 一次性 token + SSRF 防护，移除全局 `disable-web-security`
           NOTES_EOF
+          cat table.md body.md > notes.md
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

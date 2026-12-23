@@ -51,6 +51,8 @@ public class TvBusPlugin extends Plugin {
             return;
         }
         Context context = bridge.getActivity().getApplicationContext();
+        // 只负责打开播放页；引擎 start 由 Activity 在监听器注册后触发，
+        // 避免 onPrepared 回调先于监听器注册导致播放页拿不到流地址
         TvBusActivity.open(context, url, name == null ? "" : name);
         JSObject result = new JSObject();
         result.put("started", true);

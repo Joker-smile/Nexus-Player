@@ -99,7 +99,7 @@ public class TvBusActivity extends Activity {
         channelName = getIntent() == null ? "" : getIntent().getStringExtra(EXTRA_NAME);
         titleView.setText(channelName.isEmpty() ? "P2P 直播" : channelName + " · P2P 直播");
 
-        // 引擎回调：拿到本地 http-mpegts 地址后立即起播
+        // 引擎回调：拿到本地 http-mpegts 地址后立即起播；引擎报错自动退出，避免卡死在加载页
         TvBusEngine.get().addListener((event, data) -> {
             if (isFinishing() || isDestroyed()) return;
             if ("prepared".equals(event) && data != null) {
@@ -107,8 +107,25 @@ public class TvBusActivity extends Activity {
                 if (!http.isEmpty()) {
                     runOnUiThread(() -> startPlayback(http));
                 }
+            } else if ("error".equals(event)) {
+                String message = data == null ? "P2P 引擎错误" : data.optString("message", "P2P 引擎错误");
+                runOnUiThread(() -> {
+                    loadingView.setText(message + "，即将返回...");
+                    notifyFront("error", message);
+                    // 延迟 1.5 秒返回，让用户能看到错误信息
+                    new android.os.Handler(android.os.Looper.getMainLooper())
+                            .postDelayed(this::finish, 1500);
+                });
             }
         });
+
+        // 连接超时兜底：30 秒仍未起播（P2P 冷启动/节点失联）自动返回，不让用户干等
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed() && !playbackStarted) {
+                notifyFront("error", "P2P 频道连接超时（冷启动较慢或节点不可用），请稍后重试");
+                finish();
+            }
+        }, 30_000L);
 
         if (url != null && !url.isEmpty()) {
             TvBusEngine.get().start(getApplicationContext(), url);

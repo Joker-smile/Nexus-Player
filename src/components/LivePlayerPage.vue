@@ -104,7 +104,7 @@
           </h2>
           <p v-if="loadError" class="iptv-standby-error">{{ loadError }}</p>
           <p v-else-if="needsSourceSetup">
-            请在设置中检查 M3U 播放列表地址（默认 https://freetv.us.ci/live.m3u），保存后即可自动刷新频道。
+            请在设置中检查 M3U 播放列表地址（默认 https://freetv.us.ci/tvbus.m3u），保存后即可自动刷新频道。
           </p>
           <p v-else>按遥控器菜单键或点击屏幕可打开频道列表与设置</p>
           <div class="standby-actions">

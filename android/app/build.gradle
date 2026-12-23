@@ -61,6 +61,11 @@ repositories {
     }
 }
 
+// Windows 开发机默认 GBK，会把 UTF-8 中文注释解码成乱码并吞掉换行，破坏语法解析
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
