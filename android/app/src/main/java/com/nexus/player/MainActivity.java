@@ -1,6 +1,7 @@
 package com.nexus.player;
 
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
@@ -26,12 +27,55 @@ import java.util.Map;
 public class MainActivity extends BridgeActivity {
     private static final String TAG = "NexusPlayer";
     private static volatile String lastHdripQuery = "";
+    private static volatile String hdripUserAgent = "";
+
+    /** 去掉 WebView 标识 wv 的统一 UA，验证与后续 API/CapacitorHttp 必须使用同一个 UA */
+    public static String normalizeHdripUserAgent(String ua) {
+        if (ua == null) return "";
+        String normalized = ua.replace("; wv", "").replace(" wv", "").trim();
+        return normalized.isEmpty() ? ua.trim() : normalized;
+    }
+
+    public static void setHdripUserAgent(String ua) {
+        String normalized = normalizeHdripUserAgent(ua);
+        if (!normalized.isEmpty()) {
+            hdripUserAgent = normalized;
+        }
+    }
+
+    public String getHdripUserAgent() {
+        if (hdripUserAgent != null && !hdripUserAgent.isEmpty()) {
+            return hdripUserAgent;
+        }
+        try {
+            if (this.bridge != null && this.bridge.getWebView() != null) {
+                String ua = normalizeHdripUserAgent(this.bridge.getWebView().getSettings().getUserAgentString());
+                if (!ua.isEmpty()) {
+                    hdripUserAgent = ua;
+                    return ua;
+                }
+            }
+        } catch (Exception ignored) {}
+        return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+    }
+
+    /** 关闭原生验证窗口后，把遥控器焦点还给主 WebView */
+    public void restoreMainWebViewFocus() {
+        try {
+            if (this.bridge != null && this.bridge.getWebView() != null) {
+                WebView mainWebView = this.bridge.getWebView();
+                mainWebView.requestFocus();
+            }
+        } catch (Exception ignored) {}
+    }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SSDPPlugin.class);
         registerPlugin(ScreenOrientationPlugin.class);
         registerPlugin(CachePlugin.class);
+        registerPlugin(HdripAuthPlugin.class);
+        registerPlugin(TvBusPlugin.class);
         super.onCreate(savedInstanceState);
         
         if (this.bridge != null && this.bridge.getWebView() != null) {
@@ -45,6 +89,11 @@ public class MainActivity extends BridgeActivity {
             settings.setTextZoom(100);
             settings.setUseWideViewPort(true);
             settings.setLoadWithOverviewMode(true);
+            String normalizedUa = normalizeHdripUserAgent(settings.getUserAgentString());
+            if (!normalizedUa.isEmpty()) {
+                settings.setUserAgentString(normalizedUa);
+                setHdripUserAgent(normalizedUa);
+            }
 
             CookieManager cookieManager = CookieManager.getInstance();
             cookieManager.setAcceptCookie(true);
@@ -95,12 +144,15 @@ public class MainActivity extends BridgeActivity {
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     if (request != null && request.getUrl() != null) {
                         String url = request.getUrl().toString();
-                        if (url.contains("hd.rip")) {
-                            WebResourceResponse resp = handleHdripRequest(request);
-                            if (resp != null) {
-                                return resp;
+                        try {
+                            String host = Uri.parse(url).getHost();
+                            if (host != null && (host.equals("hd.rip") || host.endsWith(".hd.rip"))) {
+                                WebResourceResponse resp = handleHdripRequest(request);
+                                if (resp != null) {
+                                    return resp;
+                                }
                             }
-                        }
+                        } catch (Exception ignored) {}
                     }
                     return super.shouldInterceptRequest(view, request);
                 }
@@ -149,18 +201,18 @@ public class MainActivity extends BridgeActivity {
                 }
             }
 
-            // 强制注入合法的 Referer 与 User-Agent
+            // 强制注入合法的 Referer 与与验证会话一致的 User-Agent
             conn.setRequestProperty("Referer", "https://hd.rip/");
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
+            conn.setRequestProperty("User-Agent", getHdripUserAgent());
 
-            // 同步 WebKit Cookie 到原生网络请求，若会话不存在则自动握手拉取
+            // 同步 WebKit Cookie 到原生网络请求（完整携带 cf_clearance / hdrip_s），若会话不存在则自动握手拉取
             CookieManager cookieManager = CookieManager.getInstance();
             String cookie = cookieManager.getCookie("https://hd.rip/");
             if (cookie == null || !cookie.contains("hdrip_s=")) {
                 try {
                     HttpURLConnection initConn = (HttpURLConnection) new URL("https://hd.rip/").openConnection();
                     initConn.setRequestMethod("GET");
-                    initConn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
+                    initConn.setRequestProperty("User-Agent", getHdripUserAgent());
                     initConn.setRequestProperty("Referer", "https://hd.rip/");
                     initConn.setConnectTimeout(5000);
                     initConn.setReadTimeout(5000);

@@ -110,7 +110,7 @@ const props = defineProps<{
   externalError?: string;
 }>();
 
-const emit = defineEmits(['close', 'ended', 'autoSwitchLine', 'manualSwitchLine', 'timeUpdate', 'refreshLiveStream', 'requestChannelSwitch']);
+const emit = defineEmits(['close', 'ended', 'autoSwitchLine', 'manualSwitchLine', 'timeUpdate', 'refreshLiveStream', 'requestChannelSwitch', 'playbackOk']);
 
 const artRef = ref<HTMLDivElement | null>(null);
 const currentQualityText = ref('加载中...');
@@ -206,6 +206,14 @@ const handleManualRetry = () => {
   emit('refreshLiveStream', true);
 };
 
+// 直播彻底起播失败：交给外层自动换台（外层限制连续次数，避免在全是坏源的列表里无限跳台）
+let liveGiveUpEmitted = false;
+const emitLiveGiveUp = () => {
+  if (liveGiveUpEmitted || !props.isLive) return;
+  liveGiveUpEmitted = true;
+  emit('requestChannelSwitch');
+};
+
 const handleVodManualRetry = () => {
   if (props.videoUrl) {
     initPlayer(props.videoUrl);
@@ -290,6 +298,10 @@ const markPlaybackStarted = () => {
   if (!codecBlocked.value) {
     errorMessage.value = '';
   }
+  if (props.isLive) {
+    // 直播真正起播成功：通知外层重置自动换台计数
+    emit('playbackOk');
+  }
 };
 
 /** 视频元素当前是否真的在正常出画面/声音（某些 WebView 可能丢事件，以此兜底） */
@@ -326,7 +338,10 @@ const armStartupWatchdog = () => {
         // 次数达到上限后显示最终提示并停下，等待用户手动刷新或换台）
         armStartupWatchdog();
       } else {
-        errorMessage.value = '直播流响应超时，请点击下方「刷新直链」或切换其他频道。';
+        errorMessage.value = LiveTvService.getLastError()
+          || '直播流响应超时，请点击下方「刷新直链」或切换其他频道。';
+        // 上游源失效时不再把用户晾在错误页：自动尝试切换相邻频道（App 侧限次）
+        emitLiveGiveUp();
       }
       return;
     }
@@ -726,9 +741,10 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
               }
             } else if (!isVideoActuallyPlaying()) {
               console.warn('HLS 网络致命异常，停止重试:', data.details);
-              errorMessage.value = LiveTvService.isHdripThrottled()
-                ? 'hd.rip 直播源限流冷却中，请稍后重试或切换其他频道。'
-                : '直播源连接中断，请点击下方「刷新直链」或切换其他频道。';
+              errorMessage.value = LiveTvService.getLastError()
+                || '直播源连接中断，请点击下方「刷新直链」或切换其他频道。';
+              // 上游源失效时自动尝试切换相邻频道（App 侧限次）
+              emitLiveGiveUp();
               clearStartupWatchdog();
             }
           } else {
@@ -761,7 +777,9 @@ const loadHlsStream = (video: HTMLVideoElement, rawUrl: string) => {
                 emit('refreshLiveStream');
               }, 800);
             } else if (!isVideoActuallyPlaying()) {
-              errorMessage.value = '直播源连接中断，请点击下方按钮重新获取直链或切换其他频道。';
+              errorMessage.value = LiveTvService.getLastError()
+                || '直播源连接中断，请点击下方按钮重新获取直链或切换其他频道。';
+              emitLiveGiveUp();
               clearStartupWatchdog();
             }
           } else {
@@ -835,6 +853,7 @@ const initPlayer = async (url: string) => {
     lastInitUrl = targetUrl;
     httpFallbackTried = false;
   }
+  liveGiveUpEmitted = false;
 
   // 强力销毁旧实例，重新建立干净独立的媒体管线，杜绝 MediaSource 复用造成的死锁与无限转圈
   destroyPlayer();

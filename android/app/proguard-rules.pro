@@ -11,3 +11,6 @@
 -keep class com.getcapacitor.** { *; }
 -keep class org.apache.cordova.** { *; }
 -keep class com.nexus.player.** { *; }
+
+# TVBus P2P 引擎：JNI 回调依赖类名与方法签名
+-keep class com.tvbus.engine.** { *; }

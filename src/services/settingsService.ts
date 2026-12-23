@@ -7,7 +7,20 @@ export interface VideoSource {
 
 const STORAGE_KEY = 'NEXUS_PLAYER_VIDEO_SOURCES';
 const SOURCES_VERSION_KEY = 'NEXUS_PLAYER_VIDEO_SOURCES_VERSION';
+const LIVE_SOURCE_URL_KEY = 'NEXUS_PLAYER_LIVE_SOURCE_URL';
 const SOURCES_VERSION = 2;
+
+/** 默认 M3U 直播源地址（未保存自定义地址时自动使用，不再回退 hd.rip） */
+export const DEFAULT_LIVE_SOURCE_URL = 'https://freetv.us.ci/live.m3u';
+
+export function isValidLiveSourceUrl(url: string): boolean {
+  try {
+    const parsed = new URL(String(url || '').trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 const DEFAULT_SOURCES: VideoSource[] = [
   {
     id: 'lz',
@@ -77,10 +90,33 @@ export class SettingsService {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(sources));
   }
 
+  /** 获取 M3U 直播源地址；未保存自定义地址时返回默认直播源 */
+  static getLiveSourceUrl(): string {
+    try {
+      const stored = (localStorage.getItem(LIVE_SOURCE_URL_KEY) || '').trim();
+      if (stored && isValidLiveSourceUrl(stored)) return stored;
+    } catch (e) {}
+    return DEFAULT_LIVE_SOURCE_URL;
+  }
+
+  /** 保存 M3U 直播源地址；传入空字符串时清除自定义配置并恢复默认 M3U 直播源 */
+  static saveLiveSourceUrl(url: string) {
+    const normalized = String(url || '').trim();
+    if (!normalized) {
+      localStorage.removeItem(LIVE_SOURCE_URL_KEY);
+      return;
+    }
+    if (!isValidLiveSourceUrl(normalized)) {
+      throw new Error('直播源地址必须是有效的 http(s) 链接');
+    }
+    localStorage.setItem(LIVE_SOURCE_URL_KEY, normalized);
+  }
+
   static resetToDefault() {
     this.saveSources([...DEFAULT_SOURCES]);
     try {
       localStorage.setItem(SOURCES_VERSION_KEY, String(SOURCES_VERSION));
+      localStorage.removeItem(LIVE_SOURCE_URL_KEY);
     } catch (e) {}
   }
 }

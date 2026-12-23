@@ -99,6 +99,11 @@
 
           <!-- 频道滚动列表 -->
           <div class="tv-drawer-channel-list">
+            <div v-if="filteredChannels.length === 0" class="tv-drawer-empty">
+              <span class="tv-drawer-empty-icon">📡</span>
+              <span class="tv-drawer-empty-title">{{ needsSourceSetup ? '直播源未加载到频道' : '当前分类暂无频道' }}</span>
+              <span class="tv-drawer-empty-sub">{{ needsSourceSetup ? '按 OK 打开设置，检查 M3U 直播源地址' : '按 ◀/▶ 切换其他分类' }}</span>
+            </div>
             <div
               v-for="(ch, idx) in filteredChannels"
               :key="ch.id"
@@ -123,6 +128,7 @@
                 </div>
               </div>
               <span class="tv-item-codec" v-if="ch.codec">{{ ch.codec }}</span>
+              <span class="tv-item-p2p" v-if="ch.isP2p">P2P</span>
               <div v-if="currentChannel?.id === ch.id" class="tv-item-playing-icon">▶</div>
             </div>
           </div>
@@ -188,6 +194,8 @@ const props = defineProps<{
   historyCount?: number;
   isFullscreen?: boolean;
   isFavorite?: (id: number) => boolean;
+  /** 尚未配置直播源 / 直播源为空，需要引导用户进入设置 */
+  needsSourceSetup?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -257,7 +265,10 @@ const displayIndex = computed(() => {
 const menuItems = computed(() => {
   const ch = props.currentChannel;
   const isFav = Boolean(ch && props.isFavorite && props.isFavorite(ch.id));
-  return [
+  const items = [
+    ...(props.needsSourceSetup
+      ? [{ id: 'settings', label: '配置直播源', icon: '📡', badge: '需配置' }]
+      : []),
     { id: 'drawer', label: '频道列表', icon: '📋', badge: String(filteredChannels.value.length) },
     ...(ch
       ? [
@@ -272,6 +283,7 @@ const menuItems = computed(() => {
     { id: 'exit-fs', label: '退出全屏', icon: '🗗', badge: '' },
     { id: 'exit', label: '退出应用', icon: '🚪', badge: '' },
   ];
+  return items;
 });
 
 const onSelectCategory = (cat: LiveCategory, idx: number) => {
@@ -381,6 +393,12 @@ onMounted(() => {
 
     // 2. 如果频道选择抽屉打开中
     if (props.showDrawer) {
+      // 未配置直播源/源为空时，抽屉里按 OK 直接进入设置
+      if (props.needsSourceSetup && e.action === 'OK') {
+        emit('closeDrawer');
+        emit('openSettings');
+        return true;
+      }
       if (e.action === 'MENU') {
         emit('closeDrawer');
         emit('openMainMenu');
@@ -487,6 +505,21 @@ onMounted(() => {
 
     // 3. 全屏直播观看状态下 (抽屉未打开，且必须处于 isFullscreen 全屏沉浸模式时拦截)
     if (props.isFullscreen) {
+      if (props.needsSourceSetup) {
+        if (e.action === 'OK') {
+          emit('openSettings');
+          return true;
+        } else if (e.action === 'MENU') {
+          emit('openMainMenu');
+          return true;
+        } else if (e.action === 'BACK') {
+          emit('exitFullscreen');
+          return true;
+        } else if (['UP', 'DOWN', 'LEFT', 'RIGHT'].includes(e.action)) {
+          return true;
+        }
+        return false;
+      }
       if (e.action === 'UP') {
         emit('prevChannel');
         return true;
@@ -843,6 +876,46 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.tv-drawer-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 18px;
+  text-align: center;
+  color: #9aa0a8;
+}
+
+.tv-drawer-empty-icon {
+  font-size: 34px;
+}
+
+.tv-drawer-empty-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #e5e7eb;
+}
+
+.tv-drawer-empty-sub {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #9aa0a8;
+}
+
+.tv-item-p2p {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(120, 90, 220, 0.25);
+  border: 1px solid rgba(150, 120, 240, 0.55);
+  color: #cdb6ff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
 }
 
 .tv-drawer-item {

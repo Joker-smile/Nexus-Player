@@ -57,12 +57,6 @@ export default defineConfig({
               return;
             }
 
-            // 仅对 hd.rip 强制将 HTTPS 降级为 HTTP，绕过 WAF(Cloudflare) 对 Node fetch 指纹的拦截；
-            // 其他公开源（iptv-org 等）保持原协议，避免误伤 https-only 站点
-            if (/^https:\/\/(?:[^/]*\.)?hd\.rip(?:\/|$)/i.test(targetUrl)) {
-              targetUrl = targetUrl.replace(/^https:/, 'http:');
-            }
-
             const headers: Record<string, string> = {};
             if (req.headers['user-agent']) {
               headers['User-Agent'] = req.headers['user-agent'] as string;
@@ -82,6 +76,10 @@ export default defineConfig({
             const contentType = response.headers.get('content-type');
             if (contentType) {
               res.setHeader('Content-Type', contentType);
+            }
+            const cfMitigated = response.headers.get('cf-mitigated');
+            if (cfMitigated) {
+              res.setHeader('cf-mitigated', cfMitigated);
             }
 
             const arrayBuffer = await response.arrayBuffer();

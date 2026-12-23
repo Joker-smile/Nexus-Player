@@ -1,275 +1,326 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
-import { LiveChannel } from '../types/live';
+import { LiveChannel, LiveCategory } from '../types/live';
 import { detectCategory } from '../utils/live';
+import { isValidHttpUrl, isValidStreamUrl, parseM3U, type M3UEntry } from '../utils/m3u';
+import { SettingsService } from './settingsService';
 
-const CHANNELS_CACHE_KEY = 'NEXUS_HDRIP_CHANNELS';
-const STREAM_CACHE_KEY = 'NEXUS_HDRIP_STREAMS';
+const M3U_CACHE_KEY_PREFIX = 'NEXUS_M3U_CHANNELS_';
 const CHANNELS_CACHE_TTL = 1000 * 60 * 60 * 6; // 6 小时自动更新频道列表
-const HDRIP_THROTTLE_COOLDOWN_MS = 120000;     // hd.rip 频控冷却期：冷却内不打 play.php
-const HDRIP_ZERO_SIG_RE = /[?&]s=0{16,}/;      // 全零假签名（IP 被频控时 play.php 仍返回 200）
+const M3U_FETCH_TIMEOUT_MS = 20000;
+const M3U_SOURCE_ID = 'm3u';
+const FALLBACK_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
-interface StreamCacheItem {
-  playUrl: string;
-  sigTtl: number;
-  expiresAt: number; // 秒级时间戳
-  cachedAt: number;  // 毫秒级时间戳
+export const LIVE_SOURCE_UNCONFIGURED_MESSAGE = '尚未配置直播源，请前往设置填写 M3U 播放列表地址';
+
+export type LiveTvErrorCode = 'unconfigured' | 'invalid' | 'network' | 'not_found' | 'unknown';
+
+export class LiveTvError extends Error {
+  code: LiveTvErrorCode;
+
+  constructor(message: string, code: LiveTvErrorCode = 'unknown') {
+    super(message);
+    this.name = 'LiveTvError';
+    this.code = code;
+  }
 }
 
+/**
+ * 电视直播服务：
+ * 直播频道完全由用户在设置中填写的 M3U 播放列表地址提供。
+ * 未配置直播源时不请求任何默认上游，直接返回空频道列表并展示配置引导。
+ */
 export class LiveTvService {
   private static cachedChannels: LiveChannel[] = [];
-  private static streamCache: Record<number, StreamCacheItem> = {};
+  private static cachedChannelsSource = '';
   private static streamInflight = new Map<number, Promise<string>>();
-  private static androidCookie: string = '';
+  private static channelsInflight: Promise<LiveChannel[]> | null = null;
+  private static channelsInflightSource = '';
   private static isInitialized = false;
-  private static hdripThrottledUntil = 0;
-  private static hdripThrottleStreak = 0;
+  private static lastError = '';
 
-  /** hd.rip 是否处于限流冷却期（播放器可据此提示用户稍后再试） */
-  static isHdripThrottled(): boolean {
-    return Date.now() < this.hdripThrottledUntil;
+  /** 是否配置了有效的 M3U 直播源地址 */
+  static isCustomSourceConfigured(): boolean {
+    return Boolean(this.getConfiguredM3uUrl());
+  }
+
+  /** 清除直播频道内存缓存（切换直播源后调用，避免短暂显示旧源频道） */
+  static clearChannelsCache(): void {
+    this.cachedChannels = [];
+    this.cachedChannelsSource = '';
+    this.channelsInflight = null;
+    this.channelsInflightSource = '';
+    this.streamInflight.clear();
+    this.lastError = '';
+  }
+
+  /** 最近一次直播源加载/播放失败的明确原因 */
+  static getLastError(): string {
+    return this.lastError;
   }
 
   /**
-   * 进入限流冷却。连续触发时逐次加长（2 → 4 → 8 → 10 分钟封顶）：
-   * 服务端封禁未解除时反复探测没有意义，只会延长封禁；
-   * 拿到有效直链时立即复位。
-   */
-  private static markHdripThrottled(): void {
-    this.hdripThrottleStreak++;
-    const ms = Math.min(HDRIP_THROTTLE_COOLDOWN_MS * 2 ** (this.hdripThrottleStreak - 1), 600000);
-    this.hdripThrottledUntil = Date.now() + ms;
-  }
-
-  private static resetHdripThrottle(): void {
-    this.hdripThrottleStreak = 0;
-    this.hdripThrottledUntil = 0;
-  }
-
-  /** 判断 play.php 返回是否为频控假直链（全零签名） */
-  private static isZeroSigUrl(url?: string): boolean {
-    return Boolean(url && HDRIP_ZERO_SIG_RE.test(url));
-  }
-
-  /**
-   * 初始化直播服务（每次启动自动调用）
-   * 会自动握手 hd.rip 并预拉取最新频道列表与状态
+   * 初始化直播服务：
+   * 仅当用户已配置 M3U 地址时才在后台预拉取频道列表；未配置时保持空状态。
    */
   static async initService(): Promise<void> {
     if (this.isInitialized) return;
     this.isInitialized = true;
 
-    // 载入本地缓存的直链
-    try {
-      const savedStreams = localStorage.getItem(STREAM_CACHE_KEY);
-      if (savedStreams) {
-        this.streamCache = JSON.parse(savedStreams);
-      }
-    } catch (e) {}
+    if (!this.getConfiguredM3uUrl()) return;
 
-    // 后台静默握手并刷新频道
     setTimeout(async () => {
       try {
-        await this.handshake();
         await this.getChannels();
       } catch (err) {
-        console.warn('[LiveTvService] 启动自动初始化握手异常:', err);
+        console.warn('[LiveTvService] 启动自动加载直播源异常:', err);
       }
     }, 100);
   }
 
-  /**
-   * 建立 session 握手，获取 hdrip_s 凭证
-   */
-  private static async handshake(): Promise<void> {
-    if (typeof window !== 'undefined' && window.electronAPI?.initLiveTv) {
-      await window.electronAPI.initLiveTv();
-      return;
-    }
+  private static getConfiguredM3uUrl(): string {
+    const url = SettingsService.getLiveSourceUrl();
+    return url && isValidHttpUrl(url) ? url : '';
+  }
 
-    if (Capacitor.isNativePlatform()) {
-      try {
-        const res = await CapacitorHttp.get({
-          url: 'https://hd.rip/',
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-          }
-        });
-        if (res.headers) {
-          for (const k of Object.keys(res.headers)) {
-            if (k.toLowerCase() === 'set-cookie') {
-              const val = res.headers[k];
-              if (typeof val === 'string' && val.includes('hdrip_s=')) {
-                this.androidCookie = val.split(';')[0];
-              } else if (Array.isArray(val)) {
-                const hit = val.find((item: string) => item.includes('hdrip_s='));
-                if (hit) this.androidCookie = hit.split(';')[0];
-              }
-            }
-          }
-        }
-      } catch (e) {
-        console.warn('[CapacitorHttp] 握手凭证失败，尝试 WebView 拦截通道:', e);
-      }
-      try {
-        await fetch('https://hd.rip/', { credentials: 'include' });
-      } catch (e) {}
-      return;
-    }
+  private static sourceKey(m3uUrl: string): string {
+    return `${M3U_SOURCE_ID}:${m3uUrl}`;
+  }
 
-    // Web 端
+  private static hashString(value: string): number {
+    let hash = 2166136261;
+    for (let i = 0; i < value.length; i++) {
+      hash ^= value.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
+
+  private static m3uCacheKey(m3uUrl: string): string {
+    return `${M3U_CACHE_KEY_PREFIX}${this.hashString(m3uUrl)}`;
+  }
+
+  private static readM3uCachedChannels(m3uUrl: string, ignoreTtl: boolean): LiveChannel[] {
     try {
-      const isDev = Boolean(import.meta.env.DEV);
-      const url = isDev ? '/api/proxy?url=' + encodeURIComponent('https://hd.rip/') : 'https://hd.rip/';
-      await fetch(url, { credentials: 'include' });
-    } catch (e) {}
+      const localData = localStorage.getItem(this.m3uCacheKey(m3uUrl));
+      if (!localData) return [];
+      const parsed = JSON.parse(localData);
+      if (!parsed || parsed.sourceUrl !== m3uUrl || !Array.isArray(parsed.channels)) return [];
+      if (!ignoreTtl && Date.now() - (parsed.savedAt || 0) >= CHANNELS_CACHE_TTL) return [];
+      return parsed.channels
+        .filter((item: any) =>
+          item &&
+          typeof item.id === 'number' &&
+          typeof item.name === 'string' &&
+          typeof item.playUrl === 'string' &&
+          isValidStreamUrl(item.playUrl)
+        )
+        .map((item: any): LiveChannel => ({
+          id: item.id,
+          name: item.name,
+          logo: typeof item.logo === 'string' ? item.logo : '',
+          intro: typeof item.intro === 'string' ? item.intro : '',
+          category: typeof item.category === 'string' && item.category ? item.category : detectCategory(item.name, item.intro || ''),
+          playUrl: item.playUrl,
+          isP2p: Boolean(item.isP2p) || undefined,
+          sourceId: M3U_SOURCE_ID,
+          sourceLabel: item.sourceLabel || 'M3U',
+        }));
+    } catch (e) {
+      return [];
+    }
   }
 
   /**
-   * 获取所有电视直播频道列表（hd.rip 主源）
+   * 获取所有电视直播频道列表：
+   * - 未配置直播源：不发起任何网络请求，返回空数组
+   * - 已配置 M3U 地址：拉取并解析该 M3U 播放列表
    */
   static async getChannels(forceRefresh: boolean = false): Promise<LiveChannel[]> {
-    if (!forceRefresh && this.cachedChannels.length > 0) {
-      return this.cachedChannels;
-    }
-
-    // 尝试从 localStorage 读取缓存
-    if (!forceRefresh) {
-      try {
-        const localData = localStorage.getItem(CHANNELS_CACHE_KEY);
-        if (localData) {
-          const parsed = JSON.parse(localData);
-          if (parsed && Array.isArray(parsed.channels) && parsed.channels.length > 0) {
-            if (Date.now() - (parsed.savedAt || 0) < CHANNELS_CACHE_TTL) {
-              this.cachedChannels = this.normalizeChannels(parsed.channels);
-              return this.cachedChannels;
-            }
-          }
-        }
-      } catch (e) {}
-    }
-
-    // 从网络拉取最新
-    let rawChannels: any[] = [];
-    try {
-      if (typeof window !== 'undefined' && window.electronAPI?.getLiveChannels) {
-        const res = await window.electronAPI.getLiveChannels();
-        if (res && res.success && Array.isArray(res.channels)) {
-          rawChannels = res.channels;
-        }
-      } else if (Capacitor.isNativePlatform()) {
-        try {
-          const headers: Record<string, string> = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-            'Referer': 'https://hd.rip/',
-            'Accept': 'application/json'
-          };
-          if (this.androidCookie) headers['Cookie'] = this.androidCookie;
-
-          const res = await CapacitorHttp.get({
-            url: 'https://hd.rip/api/config.php',
-            headers
-          });
-
-          let data = res.data;
-          if (typeof data === 'string') {
-            try { data = JSON.parse(data); } catch (e) {}
-          }
-          if (data && Array.isArray(data.channels)) {
-            rawChannels = data.channels;
-          }
-        } catch (e) {
-          console.warn('[CapacitorHttp] 获取频道配置失败，尝试 WebView 拦截通道:', e);
-        }
-
-        // 若 CapacitorHttp 未返回结果，通过 WebView 拦截通道拉取
-        if (rawChannels.length === 0) {
-          try {
-            const res = await fetch('https://hd.rip/api/config.php', {
-              headers: { 'Accept': 'application/json' },
-              credentials: 'include'
-            });
-            if (res.ok) {
-              const json = await res.json();
-              if (json && Array.isArray(json.channels)) {
-                rawChannels = json.channels;
-              }
-            }
-          } catch (e) {}
-        }
-      } else {
-        // Web 浏览器环境
-        const isDev = Boolean(import.meta.env.DEV);
-        const url = isDev ? '/api/proxy?url=' + encodeURIComponent('https://hd.rip/api/config.php') : 'https://hd.rip/api/config.php';
-        const res = await fetch(url, {
-          headers: { 'Accept': 'application/json' },
-          credentials: 'include'
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (json && Array.isArray(json.channels)) {
-            rawChannels = json.channels;
-          }
-        }
-      }
-    } catch (err) {
-      console.error('[LiveTvService] 拉取 hd.rip 频道列表失败:', err);
-    }
-
-    // hd.rip 主源频道格式化并自动分类
-    const formatted: LiveChannel[] = this.normalizeChannels(rawChannels);
-
-    if (formatted.length === 0) {
-      // 主源无返回：降级返回本地旧缓存
-      try {
-        const localData = localStorage.getItem(CHANNELS_CACHE_KEY);
-        if (localData) {
-          const parsed = JSON.parse(localData);
-          if (parsed && Array.isArray(parsed.channels)) {
-            this.cachedChannels = this.normalizeChannels(parsed.channels);
-            return this.cachedChannels;
-          }
-        }
-      } catch (e) {}
+    const m3uUrl = this.getConfiguredM3uUrl();
+    if (!m3uUrl) {
+      this.cachedChannels = [];
+      this.cachedChannelsSource = '';
+      this.channelsInflight = null;
+      this.channelsInflightSource = '';
+      this.lastError = '';
       return [];
     }
 
-    this.cachedChannels = formatted;
+    const key = this.sourceKey(m3uUrl);
 
-    try {
-      localStorage.setItem(CHANNELS_CACHE_KEY, JSON.stringify({
-        savedAt: Date.now(),
-        channels: formatted
-      }));
-    } catch (e) {}
+    if (!forceRefresh && this.cachedChannels.length > 0 && this.cachedChannelsSource === key) {
+      return this.cachedChannels;
+    }
 
-    return formatted;
+    // 尝试从 localStorage 读取当前直播源的缓存
+    if (!forceRefresh) {
+      const localData = this.readM3uCachedChannels(m3uUrl, false);
+      if (localData.length > 0) {
+        this.cachedChannels = localData;
+        this.cachedChannelsSource = key;
+        return localData;
+      }
+      if (this.channelsInflight && this.channelsInflightSource === key) return this.channelsInflight;
+    }
+
+    let task: Promise<LiveChannel[]>;
+    const fetchTask = this.fetchM3uChannels(m3uUrl);
+    task = fetchTask.finally(() => {
+      if (this.channelsInflight === task) {
+        this.channelsInflight = null;
+        this.channelsInflightSource = '';
+      }
+    });
+    this.channelsInflight = task;
+    this.channelsInflightSource = key;
+    return task;
   }
 
-  /** 统一格式化 hd.rip 频道，并清理旧版本缓存中可能残留的备用源频道 */
-  private static normalizeChannels(rawChannels: any[]): LiveChannel[] {
-    return rawChannels
-      .filter((item: any) => !item.sourceId || item.sourceId === 'hdrip')
-      .map((item: any) => ({
-        id: item.id,
-        name: item.name ? String(item.name).trim() : `频道 ${item.id}`,
-        codec: item.codec || '',
-        ok: item.ok ?? 1,
-        logo: item.logo ? (item.logo.startsWith('http') ? item.logo : `https://hd.rip${item.logo}`) : '',
-        intro: item.intro || '',
-        category: detectCategory(item.name || '', item.intro || ''),
-      }));
+  private static async fetchM3uText(url: string): Promise<string> {
+    if (!isValidHttpUrl(url)) {
+      throw new LiveTvError('直播源地址无效，请输入以 http:// 或 https:// 开头的 M3U 链接', 'invalid');
+    }
+
+    if (Capacitor.isNativePlatform()) {
+      const res = await CapacitorHttp.get({
+        url,
+        headers: {
+          'User-Agent': FALLBACK_USER_AGENT,
+          'Accept': '*/*, application/x-mpegURL, text/plain',
+        },
+        connectTimeout: M3U_FETCH_TIMEOUT_MS,
+        readTimeout: M3U_FETCH_TIMEOUT_MS,
+      });
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(`直播源加载失败 (HTTP ${res.status})`);
+      }
+      return typeof res.data === 'string' ? res.data : String(res.data ?? '');
+    }
+
+    const isDev = Boolean(import.meta.env.DEV);
+    const isLocalUrl = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::|\/|$)/i.test(url);
+    const requestUrl = isDev && !isLocalUrl ? '/api/proxy?url=' + encodeURIComponent(url) : url;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), M3U_FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(requestUrl, {
+        headers: { 'Accept': '*/*, application/x-mpegURL, text/plain' },
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`直播源加载失败 (HTTP ${res.status})`);
+      return await res.text();
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        throw new Error('直播源加载超时，请检查网络或稍后重试');
+      }
+      throw new Error(err?.message || '直播源加载失败');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private static m3uEntriesToChannels(entries: M3UEntry[], m3uUrl: string): LiveChannel[] {
+    let host = 'M3U';
+    try {
+      host = new URL(m3uUrl).hostname || 'M3U';
+    } catch (e) {}
+    const idBase = 2_000_000_000_000 + this.hashString(m3uUrl) * 10000;
+
+    return entries.map((entry, index) => {
+      const rawGroup = (entry.group || '').replace(/\s+/g, ' ').trim();
+      const group = rawGroup === '全部' || rawGroup === '⭐ 常看'
+        ? `${rawGroup}分组`
+        : rawGroup.slice(0, 40);
+      const category: LiveCategory = group || detectCategory(entry.name, '');
+      let logo = '';
+      if (entry.logo) {
+        try {
+          const resolvedLogo = new URL(entry.logo, m3uUrl).toString();
+          if (/^https?:\/\//i.test(resolvedLogo)) logo = resolvedLogo;
+        } catch (e) {}
+      }
+      return {
+        id: idBase + index,
+        name: entry.name,
+        logo,
+        intro: `自定义直播源 · ${group ? `${group} · ` : ''}${host}${entry.isP2p ? ' · P2P' : ''}`,
+        category,
+        playUrl: entry.url,
+        isP2p: entry.isP2p,
+        sourceId: M3U_SOURCE_ID,
+        sourceLabel: host,
+      };
+    });
+  }
+
+  private static async fetchM3uChannels(m3uUrl: string): Promise<LiveChannel[]> {
+    this.lastError = '';
+    try {
+      const text = await this.fetchM3uText(m3uUrl);
+      const entries = parseM3U(text, m3uUrl);
+      if (entries.length === 0) {
+        throw new Error('直播源未包含可播放的 M3U 频道，请检查地址是否正确');
+      }
+      const channels = this.m3uEntriesToChannels(entries, m3uUrl);
+      this.cachedChannels = channels;
+      this.cachedChannelsSource = this.sourceKey(m3uUrl);
+      try {
+        localStorage.setItem(this.m3uCacheKey(m3uUrl), JSON.stringify({
+          sourceUrl: m3uUrl,
+          savedAt: Date.now(),
+          channels,
+        }));
+      } catch (e) {}
+      return channels;
+    } catch (err: any) {
+      const message = err?.message || '加载自定义直播源失败';
+      this.lastError = message;
+      const stale = this.readM3uCachedChannels(m3uUrl, true);
+      if (stale.length > 0) {
+        console.warn('[LiveTvService] 自定义直播源刷新失败，暂用旧缓存:', message);
+        this.cachedChannels = stale;
+        this.cachedChannelsSource = this.sourceKey(m3uUrl);
+        return stale;
+      }
+      throw new LiveTvError(message, 'network');
+    }
   }
 
   /**
-   * 获取指定频道的直链
-   * 自动判断过期时间 & 支持强制刷新，并对并发请求去重
+   * 把真实流地址转换为 Electron 本地代理地址（仅桌面端）。
+   * M3U 频道播放地址固定，无需动态签名与 play.php 解析。
    */
-  static async getStreamUrl(channelId: number, forceRefresh: boolean = false): Promise<string> {
+  private static async proxyIfNeeded(rawUrl: string): Promise<string> {
+    if (!rawUrl) return rawUrl;
+    if (rawUrl.includes('127.0.0.1:') || rawUrl.includes('localhost:')) return rawUrl;
+
+    if (
+      typeof window !== 'undefined' &&
+      window.electronAPI &&
+      /^https?:/i.test(rawUrl)
+    ) {
+      try {
+        const proxyFn = window.electronAPI.getStreamProxyUrl || window.electronAPI.getLiveStreamProxyUrl;
+        if (proxyFn) return await proxyFn(rawUrl);
+      } catch (e) {}
+    }
+    return rawUrl;
+  }
+
+  /**
+   * 获取指定频道的播放地址（M3U 频道直接返回其固定流地址，桌面端走本地代理）
+   * 支持并发请求去重；forceRefresh 用于播放器刷新时强制重新解析。
+   */
+  static async getStreamUrl(
+    channelId: number,
+    forceRefresh: boolean = false,
+    channel?: LiveChannel
+  ): Promise<string> {
     const existing = this.streamInflight.get(channelId);
     if (existing && !forceRefresh) return existing;
 
     let task: Promise<string>;
-    task = this.resolveStreamUrl(channelId, forceRefresh).finally(() => {
+    task = this.resolveStreamUrl(channelId, channel).finally(() => {
       if (this.streamInflight.get(channelId) === task) {
         this.streamInflight.delete(channelId);
       }
@@ -278,197 +329,44 @@ export class LiveTvService {
     return task;
   }
 
-  /**
-   * 把真实直链转换为 Electron 本地代理地址（仅桌面端）。
-   * 缓存中永远保存真实直链，代理端口每次启动都会变化。
-   */
-  private static async proxyIfNeeded(rawUrl: string): Promise<string> {
-    if (!rawUrl) return rawUrl;
-    if (rawUrl.includes('127.0.0.1:') || rawUrl.includes('localhost:')) return rawUrl;
-
-    if (
-      typeof window !== 'undefined' &&
-      window.electronAPI?.getLiveStreamProxyUrl &&
-      /^https?:/i.test(rawUrl)
-    ) {
-      try {
-        return await window.electronAPI.getLiveStreamProxyUrl(rawUrl);
-      } catch (e) {}
-    }
-    return rawUrl;
+  private static findChannel(channelId: number, channel?: LiveChannel): LiveChannel | null {
+    if (channel && channel.id === channelId) return channel;
+    const cached = this.cachedChannels.find(item => item.id === channelId);
+    if (cached) return cached;
+    const m3uUrl = this.getConfiguredM3uUrl();
+    if (!m3uUrl) return null;
+    return this.readM3uCachedChannels(m3uUrl, true).find(item => item.id === channelId) || null;
   }
 
-  private static async resolveStreamUrl(channelId: number, forceRefresh: boolean): Promise<string> {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const cached = this.streamCache[channelId];
-    const isLocalProxyUrl = (url?: string) =>
-      Boolean(url && (url.includes('127.0.0.1:') || url.includes('localhost:')));
-
-    // 如果未过期（剩余时效 > 60 秒）且未要求强制刷新，直接返回缓存直链秒开
-    if (!forceRefresh && cached && cached.playUrl && cached.expiresAt && nowSec < (cached.expiresAt - 60)) {
-      if (isLocalProxyUrl(cached.playUrl)) {
-        // 兼容旧版本缓存：旧缓存保存了随机端口的本地代理地址，重启后必然失效
-        delete this.streamCache[channelId];
-      } else {
-        return this.proxyIfNeeded(cached.playUrl);
-      }
+  private static async resolveStreamUrl(
+    channelId: number,
+    channelOverride?: LiveChannel
+  ): Promise<string> {
+    const m3uUrl = this.getConfiguredM3uUrl();
+    if (!m3uUrl) {
+      this.lastError = LIVE_SOURCE_UNCONFIGURED_MESSAGE;
+      throw new LiveTvError(LIVE_SOURCE_UNCONFIGURED_MESSAGE, 'unconfigured');
     }
 
-    // hd.rip 限流冷却期：完全不发 play.php 请求（重试只会延长封禁）
-    const hdripSkipNetwork = this.isHdripThrottled();
-
-    let playData: any = null;
-
-    try {
-      if (hdripSkipNetwork) {
-        // 冷却期内跳过一切 hd.rip 请求
-      } else if (typeof window !== 'undefined' && window.electronAPI?.getLiveStream) {
-        const res = await window.electronAPI.getLiveStream(channelId);
-        if (res && res.success && res.data && res.data.url) {
-          playData = res.data;
-        } else {
-          // 主进程已判定限流 → 本地同步冷却，不再二次请求
-          if (res && res.throttled) {
-            this.markHdripThrottled();
-          } else {
-            // 如果主进程 IPC 返回失败，renderer 本地二次尝试 fetch 直连兜底
-            try {
-              const fRes = await fetch(`https://hd.rip/api/play.php?id=${channelId}`, {
-                headers: { 'Accept': 'application/json' },
-                credentials: 'include'
-              });
-              if (fRes.ok) {
-                const j = await fRes.json();
-                if (j && j.url) playData = j;
-              }
-            } catch (e) {}
-          }
-        }
-      } else if (Capacitor.isNativePlatform()) {
-        const headers: Record<string, string> = {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-          'Referer': 'https://hd.rip/',
-          'Accept': 'application/json'
-        };
-        if (this.androidCookie) headers['Cookie'] = this.androidCookie;
-
-        let res = await CapacitorHttp.get({
-          url: `https://hd.rip/api/play.php?id=${channelId}`,
-          headers
-        });
-
-        let data = res.data;
-        if (typeof data === 'string') {
-          try { data = JSON.parse(data); } catch (e) {}
-        }
-
-        if (res.status === 429 || data && data.error === 'too_many_requests' || this.isZeroSigUrl(data && data.url)) {
-          // 触发频控：进入冷却，不再重试
-          this.markHdripThrottled();
-          data = null;
-        } else if (res.status === 403 || res.status === 404 || !data || !data.url || data.error === 'no_session') {
-          // 重新握手获取 cookie 并重试
-          await this.handshake();
-          if (this.androidCookie) headers['Cookie'] = this.androidCookie;
-          res = await CapacitorHttp.get({
-            url: `https://hd.rip/api/play.php?id=${channelId}`,
-            headers
-          });
-          data = res.data;
-          if (typeof data === 'string') {
-            try { data = JSON.parse(data); } catch (e) {}
-          }
-        }
-
-        playData = data;
-
-        // 若 CapacitorHttp 未返回有效 URL，通过 WebView 拦截通道拉取
-        if (!playData || !playData.url) {
-          try {
-            const fRes = await fetch(`https://hd.rip/api/play.php?id=${channelId}`, {
-              headers: { 'Accept': 'application/json' },
-              credentials: 'include'
-            });
-            if (fRes.ok) {
-              playData = await fRes.json();
-            }
-          } catch (e) {}
-        }
-      } else {
-        // Web 浏览器环境
-        const isDev = Boolean(import.meta.env.DEV);
-        const targetUrl = `https://hd.rip/api/play.php?id=${channelId}`;
-        const url = isDev ? '/api/proxy?url=' + encodeURIComponent(targetUrl) : targetUrl;
-        const res = await fetch(url, {
-          headers: { 'Accept': 'application/json' },
-          credentials: 'include'
-        });
-        if (res.ok) {
-          const j = await res.json();
-          if (j && j.error === 'too_many_requests' || this.isZeroSigUrl(j && j.url)) {
-            this.markHdripThrottled();
-          } else {
-            playData = j;
-          }
-        }
-      }
-    } catch (err) {
-      console.error(`[LiveTvService] 抓取频道 ${channelId} 直链失败:`, err);
+    const foundChannel = this.findChannel(channelId, channelOverride);
+    if (!foundChannel) {
+      const msg = `未找到频道 [${channelId}]，请刷新直播源后重试`;
+      this.lastError = msg;
+      throw new LiveTvError(msg, 'not_found');
     }
-
-    if (playData && playData.url && this.isZeroSigUrl(playData.rawUrl || playData.url)) {
-      // 双保险：主进程漏判时在渲染层兜底识别全零假签名
-      console.warn('[LiveTvService] hd.rip 返回全零假签名（IP 被限流），进入冷却');
-      this.markHdripThrottled();
-      playData = null;
+    if (!foundChannel.playUrl) {
+      const msg = `频道 [${foundChannel.name}] 缺少播放地址`;
+      this.lastError = msg;
+      throw new LiveTvError(msg, 'invalid');
     }
-
-    if (playData && playData.url) {
-      const resolvedUrl: string = playData.url;
-      const upstreamUrl: string = playData.rawUrl || resolvedUrl;
-      // 拿到有效直链说明封禁已解除，复位限流退避
-      this.resetHdripThrottle();
-      // 解析签名过期时间戳 &e=...
-      let expiresAt = nowSec + (playData.sig_ttl || 86400);
-      const match = upstreamUrl.match(/[?&]e=(\d+)/);
-      if (match && match[1]) {
-        expiresAt = parseInt(match[1], 10);
-      }
-
-      // 只缓存真实直链，代理地址在返回时实时生成
-      if (!isLocalProxyUrl(upstreamUrl)) {
-        this.streamCache[channelId] = {
-          playUrl: upstreamUrl,
-          sigTtl: playData.sig_ttl || 86400,
-          expiresAt,
-          cachedAt: Date.now()
-        };
-
-        try {
-          localStorage.setItem(STREAM_CACHE_KEY, JSON.stringify(this.streamCache));
-        } catch (e) {}
-      }
-
-      return isLocalProxyUrl(resolvedUrl) ? resolvedUrl : this.proxyIfNeeded(upstreamUrl);
-    }
-
-    // 若获取失败但有旧的可用直链，作为兜底返回（限流冷却中的强制刷新除外——旧直链必然已被封禁）
-    if (cached && cached.playUrl && !isLocalProxyUrl(cached.playUrl) && !hdripSkipNetwork) {
-      return this.proxyIfNeeded(cached.playUrl);
-    }
-
-    if (this.isHdripThrottled()) {
-      throw new Error('hd.rip 直播源限流冷却中，请稍后重试或切换其他频道');
-    }
-
-    throw new Error(`无法获取频道 [${channelId}] 直链，请检查网络或稍后重试`);
+    this.lastError = '';
+    return this.proxyIfNeeded(foundChannel.playUrl);
   }
 
   /**
-   * 强制刷新直链（直链过期或播放失败时调用）
+   * 强制刷新频道播放地址（M3U 源直播地址固定，这里重新走代理生成并返回）
    */
-  static async refreshStreamUrl(channelId: number): Promise<string> {
-    delete this.streamCache[channelId];
-    return this.getStreamUrl(channelId, true);
+  static async refreshStreamUrl(channelId: number, channel?: LiveChannel): Promise<string> {
+    return this.getStreamUrl(channelId, true, channel);
   }
 }

@@ -25,6 +25,10 @@ export interface TvRemoteContext {
   currentLiveChannel: Ref<LiveChannel | null>;
   selectedLiveCategory: Ref<LiveCategory>;
   liveCategories: LiveCategory[];
+  /** 当前是否已配置 M3U 直播源 */
+  liveSourceConfigured?: Ref<boolean>;
+  /** 当前直播源是否包含任意频道（用于区分「源为空/未配置」与「分类筛选为空」） */
+  hasAnyLiveChannels?: Ref<boolean>;
   currentLineIndex: Ref<number>;
   currentEpisodeUrl: Ref<string>;
   currentEpisodes: ComputedRef<VideoEpisode[]>;
@@ -246,7 +250,10 @@ export function useTvRemote(ctx: TvRemoteContext) {
 
   const focusFirstModalElement = () => {
     const list = getModalFocusables();
-    if (list.length > 0) focusModalElement(list[0]);
+    if (list.length > 0) {
+      const preferred = list.find(el => el.hasAttribute('data-modal-autofocus'));
+      focusModalElement(preferred || list[0]);
+    }
   };
 
   const moveModalFocus = (delta: number) => {
@@ -592,12 +599,18 @@ export function useTvRemote(ctx: TvRemoteContext) {
       //    所有按键都在这里消费，避免遥控操作穿透到播放器（画面乱跳 / 误调音量）。
       if (hasVisibleModal()) {
         if (e.action === 'BACK') {
+          // 弹窗内存在子层级（例如 TV 屏幕键盘）时，先返回上一层而不是直接关闭整个设置
+          const overlay = getVisibleModalOverlay();
+          const modalBack = overlay?.querySelector<HTMLElement>('[data-modal-back]');
+          if (modalBack && isElementVisible(modalBack)) {
+            modalBack.click();
+            return true;
+          }
           if (ctx.showLibraryModal.value || ctx.showSettingsModal.value) {
             ctx.showLibraryModal.value = false;
             ctx.showSettingsModal.value = false;
           } else {
             // 其他弹窗（如投屏）不在 App 上下文中，直接点击它的关闭按钮
-            const overlay = getVisibleModalOverlay();
             const closeBtn = overlay?.querySelector<HTMLElement>(
               '.close-modal-btn, .close-btn, .modal-close, [data-close]'
             );
@@ -698,6 +711,24 @@ export function useTvRemote(ctx: TvRemoteContext) {
 
         // A.1 全屏直播模式（TvLiveOverlay 全权接管 OK / MENU / 抽屉 / 主菜单 / 上下台）
         if (isLiveFullscreen.value) {
+          // 未配置直播源 / 直播源为空：给遥控器一个直达设置的入口
+          if (!ctx.hasAnyLiveChannels?.value) {
+            if (e.action === 'OK') {
+              ctx.showSettingsModal.value = true;
+              return true;
+            }
+            if (e.action === 'MENU') {
+              showTvMainMenu.value = true;
+              return true;
+            }
+            if (e.action === 'BACK') {
+              isLiveFullscreen.value = false;
+              return true;
+            }
+            if (['UP', 'DOWN', 'LEFT', 'RIGHT'].includes(e.action)) {
+              return true;
+            }
+          }
           if (e.action === 'BACK') {
             if (showTvDrawer.value) {
               showTvDrawer.value = false;
@@ -973,6 +1004,9 @@ export function useTvRemote(ctx: TvRemoteContext) {
             const ch = ctx.filteredLiveChannels.value[focusedLiveChannelIndex.value];
             if (ch) {
               ctx.playLiveChannel(ch);
+            } else if (!ctx.hasAnyLiveChannels?.value) {
+              // 未配置直播源 / 源为空：抽屉内按 OK 直接进入直播源设置
+              ctx.showSettingsModal.value = true;
             }
             return true;
           } else if (liveFocusArea.value === 'cat') {

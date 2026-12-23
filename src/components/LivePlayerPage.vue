@@ -22,6 +22,7 @@
       :historyCount="historyCount"
       :isFullscreen="isFullscreen"
       :isFavorite="isFavorite"
+      :needsSourceSetup="needsSourceSetup"
       @selectChannel="$emit('selectChannel', $event)"
       @selectCategory="$emit('onTvSelectCategory', $event)"
       @prevChannel="$emit('prevChannel')"
@@ -57,8 +58,7 @@
       <template v-if="hasActiveStream">
         <div class="iptv-player-container live-player-shell">
           <div class="iptv-player-frame live-player-canvas">
-            <PlayerView
-              :key="currentChannel ? `${currentChannel.id}_${liveStreamVersion}` : 'none'"
+            <PlayerView              :key="currentChannel ? `${currentChannel.id}_${liveStreamVersion}` : 'none'"
               :videoUrl="streamUrl"
               :title="currentChannel?.name || ''"
               :epName="currentChannel?.name || ''"
@@ -73,17 +73,40 @@
               @autoSwitchLine="$emit('autoSwitchLine', $event)"
               @refreshLiveStream="$emit('refreshStream', true)"
               @requestChannelSwitch="$emit('switchToH264')"
+              @playbackOk="$emit('playbackOk')"
             />
           </div>
         </div>
       </template>
 
+      <!-- P2P（tvbus）频道：由原生引擎全屏播放，此处展示状态面板 -->
+      <div v-else-if="isP2pPlaying && currentChannel" class="iptv-p2p-screen">
+        <div class="iptv-p2p-content">
+          <div class="iptv-p2p-icon">📡</div>
+          <h2>P2P 原生引擎播放中</h2>
+          <p class="iptv-p2p-channel">{{ currentChannel.name }} · {{ currentChannel.category }}</p>
+          <p class="iptv-p2p-tip">视频正在独立的原生 P2P 播放器中播放，按返回键（BACK）退出后回到此处</p>
+        </div>
+      </div>
+
       <!-- 未选择频道 / 初始化连接待机画面 -->
       <div v-else class="iptv-standby-screen">
         <div class="iptv-standby-content">
           <div class="iptv-standby-icon">📺</div>
-          <h2>{{ loadingChannels ? '正在同步高清直播频道...' : '电视直播同步就绪' }}</h2>
-          <p>支持央视、全国卫视、港澳台精选、国际欧美与体育专线</p>
+          <h2>
+            {{ loadingChannels
+              ? '正在同步 M3U 直播频道...'
+              : loadError
+                ? '直播源加载失败'
+                : needsSourceSetup
+                  ? '尚未加载到直播频道'
+                  : '电视直播同步就绪' }}
+          </h2>
+          <p v-if="loadError" class="iptv-standby-error">{{ loadError }}</p>
+          <p v-else-if="needsSourceSetup">
+            请在设置中检查 M3U 播放列表地址（默认 https://freetv.us.ci/live.m3u），保存后即可自动刷新频道。
+          </p>
+          <p v-else>按遥控器菜单键或点击屏幕可打开频道列表与设置</p>
           <div class="standby-actions">
             <button
               v-if="filteredChannels.length > 0"
@@ -91,6 +114,13 @@
               @click.stop="$emit('selectChannel', filteredChannels[0])"
             >
               ▶ 立即播放首选频道（{{ filteredChannels[0].name }}）
+            </button>
+            <button
+              v-if="needsSourceSetup || loadError"
+              class="iptv-config-source-btn"
+              @click.stop="$emit('openSettings')"
+            >
+              ⚙ 配置直播源
             </button>
             <button class="standby-back-btn" @click.stop="$emit('switchToVod')">
               ← 返回影视点播
@@ -290,6 +320,11 @@
                   <span>暂无收藏的常看频道</span>
                   <span class="iptv-empty-sub">点击频道右侧的 ☆ 即可加入常看</span>
                 </template>
+                <template v-else-if="needsSourceSetup || loadError">
+                  <span>{{ loadError ? '直播源加载失败' : '尚未加载到直播频道' }}</span>
+                  <span class="iptv-empty-sub">{{ loadError || '请在设置中填写 M3U 播放列表地址' }}</span>
+                  <button class="iptv-empty-config-btn" @click="$emit('openSettings')">⚙ 配置直播源</button>
+                </template>
                 <span v-else>未匹配到相关电视频道</span>
               </div>
               <div
@@ -326,6 +361,7 @@
                   </div>
                 </div>
                 <div class="iptv-item-status">
+                  <span class="iptv-p2p-badge" v-if="ch.isP2p">P2P</span>
                   <span class="iptv-codec-badge" :class="{ 'is-hevc': isHevcLabel(ch.codec) }" v-if="ch.codec">{{ ch.codec }}</span>
                   <button
                     class="iptv-fav-star"
@@ -379,6 +415,9 @@ const props = defineProps<{
   switchingChannelId: number | null;
   isFavorite: (id: number) => boolean;
   isFullscreen: boolean;
+  needsSourceSetup?: boolean;
+  loadError?: string;
+  isP2pPlaying?: boolean;
   isTvDevice: boolean;
   isTvFocusActive: boolean;
   liveFocusArea: 'channel' | 'cat' | 'spatial';
@@ -396,6 +435,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'selectChannel', channel: LiveChannel): void;
+  (e: 'playbackOk'): void;
   (e: 'selectChannelFromList', channel: LiveChannel, idx: number): void;
   (e: 'selectCategory', cat: LiveCategory, idx: number): void;
   (e: 'onTvSelectCategory', cat: LiveCategory): void;
@@ -731,6 +771,65 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 
+.iptv-standby-error {
+  color: #fca5a5 !important;
+  word-break: break-word;
+}
+
+/* P2P 原生引擎播放状态页 */
+.iptv-p2p-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 40%, rgba(45, 55, 72, 0.96), rgba(10, 12, 16, 0.98));
+  z-index: 5;
+}
+
+.iptv-p2p-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  padding: 24px;
+  max-width: 520px;
+}
+
+.iptv-p2p-icon {
+  font-size: 40px;
+}
+
+.iptv-p2p-content h2 {
+  font-size: 18px;
+  color: #f6d799;
+}
+
+.iptv-p2p-channel {
+  font-size: 14px;
+  color: #e5e7eb;
+  font-weight: 700;
+}
+
+.iptv-p2p-tip {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+.iptv-p2p-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(120, 90, 220, 0.25);
+  border: 1px solid rgba(150, 120, 240, 0.55);
+  color: #cdb6ff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
 .standby-actions {
   display: flex;
   flex-wrap: wrap;
@@ -747,6 +846,18 @@ onBeforeUnmount(() => {
   color: #141414;
   font-size: 13.5px;
   font-weight: 700;
+  cursor: pointer;
+}
+
+.iptv-config-source-btn {
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(214, 165, 76, 0.95), rgba(185, 130, 42, 0.95));
+  color: #141414;
+  font-size: 13.5px;
+  font-weight: 700;
+  border: none;
   cursor: pointer;
 }
 
@@ -1196,6 +1307,19 @@ onBeforeUnmount(() => {
 .iptv-empty-sub {
   font-size: 11.5px;
   color: #6e747c;
+  word-break: break-word;
+}
+
+.iptv-empty-config-btn {
+  margin-top: 4px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: none;
+  background: linear-gradient(135deg, rgba(214, 165, 76, 0.95), rgba(185, 130, 42, 0.95));
+  color: #141414;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .iptv-channel-item {

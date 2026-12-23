@@ -302,6 +302,9 @@
         :switchingChannelId="switchingChannelId"
         :isFavorite="isLiveFavorite"
         :isFullscreen="isLiveFullscreen"
+        :needsSourceSetup="liveNeedsSourceSetup"
+        :loadError="liveLoadError"
+        :isP2pPlaying="isP2pNativePlaying"
         :isTvDevice="isTvDevice"
         :isTvFocusActive="isTvFocusActive"
         :liveFocusArea="liveFocusArea"
@@ -324,6 +327,7 @@
         @toggleFavorite="toggleLiveFavorite"
         @refreshStream="handleRefreshLiveStream"
         @autoSwitchLine="handleAutoSwitchLine"
+        @playbackOk="liveAutoSwitchAttempts = 0"
         @switchToH264="switchToH264Channel"
         @switchToVod="switchNavMode('vod')"
         @openSettings="showSettingsModal = true"
@@ -608,6 +612,7 @@ import {
 } from './utils/searchSuggestions';
 import type { LiveChannel, LiveCategory } from './types/live';
 import { LiveTvService } from './services/liveTvService';
+import { TVBUS_UNSUPPORTED_MESSAGE, TvBusService, type TvBusEvent } from './services/tvBusService';
 import { onImageError } from './utils/image';
 import { normalizeTitle } from './utils/text';
 import { clampScrollTop, getRelatedVideos } from './utils/recommend';
@@ -658,20 +663,31 @@ const currentNavMode = ref<'vod' | 'live'>(isTvDevice ? 'live' : (savedNavMode |
 // 电视直播状态
 const liveChannels = shallowRef<LiveChannel[]>([]);
 const loadingLiveChannels = ref(false);
+const liveLoadError = ref('');
 const selectedLiveCategory = ref<LiveCategory>('全部');
-const liveCategories: LiveCategory[] = [
-  '全部',
-  '⭐ 常看',
-  '港澳台',
-  '台湾精选',
-  '新闻资讯',
-  '影视综合',
-  '体育赛事',
-  '少儿动画',
-  '纪录探索',
-  '新马东南亚',
-  '国际欧美'
-];
+const liveCategories = ref<LiveCategory[]>(['全部', '⭐ 常看']);
+// 保持分类数组引用不变，方便 TV 遥控 composable 直接读取最新分类；M3U 源按 group-title 动态生成分类
+const syncLiveCategories = () => {
+  const groups: LiveCategory[] = [];
+  const seen = new Set<LiveCategory>(['全部', '⭐ 常看']);
+  for (const channel of liveChannels.value) {
+    const category = channel.category;
+    if (category && !seen.has(category)) {
+      seen.add(category);
+      groups.push(category);
+    }
+  }
+  const next: LiveCategory[] = ['全部', '⭐ 常看', ...groups];
+  liveCategories.value.splice(0, liveCategories.value.length, ...next);
+  if (!next.includes(selectedLiveCategory.value)) {
+    selectedLiveCategory.value = '全部';
+  }
+};
+const liveSourceConfigured = computed(() => LiveTvService.isCustomSourceConfigured());
+const hasAnyLiveChannels = computed(() => liveChannels.value.length > 0);
+const liveNeedsSourceSetup = computed(
+  () => !loadingLiveChannels.value && liveChannels.value.length === 0
+);
 const LIVE_FAV_STORAGE_KEY = 'NEXUS_FAVORITE_LIVE_IDS';
 const loadFavoriteLiveIds = (): number[] => {
   if (typeof localStorage === 'undefined') return [];
@@ -789,6 +805,22 @@ const showLiveChannelDrawer = ref(false);
 const handleSettingsSaved = () => {
   VideoService.clearCache();
   loadLatestUpdates(1, true);
+
+  // 直播源设置可能变化：清理旧源缓存并刷新频道，正在观看直播时自动切到新源首台
+  const wasLiveMode = currentNavMode.value === 'live';
+  LiveTvService.clearChannelsCache();
+  liveChannels.value = [];
+  selectedLiveCategory.value = '全部';
+  switchingChannelId.value = null;
+  if (isLivePlayback.value || currentLiveChannel.value) {
+    closePlayer();
+  }
+  syncLiveCategories();
+  void fetchLiveChannels(true).then(() => {
+    if (wasLiveMode && currentNavMode.value === 'live' && filteredLiveChannels.value.length > 0) {
+      playLiveChannel(filteredLiveChannels.value[0]);
+    }
+  });
 };
 
 const favoritesCount = ref(0);
@@ -1258,6 +1290,11 @@ const switchNavMode = (mode: 'vod' | 'live') => {
   if (currentNavMode.value !== mode) {
     // 取消未完成的直播切台请求，防止异步返回后误切入播放状态
     switchingChannelId.value = null;
+    // 切换主模式时退出原生 P2P 播放
+    if (isP2pNativePlaying.value) {
+      isP2pNativePlaying.value = false;
+      void TvBusService.stop();
+    }
     // 切换主模式前先重置滚动记忆并清理当前播放会话
     savedVodScrollTop.value = 0;
     if (activeVideo.value) {
@@ -1295,16 +1332,21 @@ const switchNavMode = (mode: 'vod' | 'live') => {
   }
 };
 
-// 获取直播频道列表
+// 获取 M3U 直播频道列表
 const fetchLiveChannels = async (forceRefresh: boolean = false) => {
   loadingLiveChannels.value = true;
+  liveLoadError.value = '';
   try {
     const list = await LiveTvService.getChannels(forceRefresh);
     liveChannels.value = list;
-  } catch (e) {
+  } catch (e: any) {
     console.error('获取直播频道列表失败:', e);
+    liveChannels.value = [];
+    liveLoadError.value = e?.message || '获取直播频道列表失败，请检查 M3U 直播源地址与网络';
+    showLiveErrorToast(`⚠️ ${liveLoadError.value}`);
   } finally {
     loadingLiveChannels.value = false;
+    syncLiveCategories();
   }
 };
 
@@ -1315,11 +1357,7 @@ const filteredLiveChannels = computed(() => {
     const favSet = new Set(favoriteLiveIds.value);
     list = list.filter(c => favSet.has(c.id));
   } else if (selectedLiveCategory.value !== '全部') {
-    if (selectedLiveCategory.value === '港澳台') {
-      list = list.filter(c => c.category === '港澳台' || c.category === '台湾精选');
-    } else {
-      list = list.filter(c => c.category === selectedLiveCategory.value);
-    }
+    list = list.filter(c => c.category === selectedLiveCategory.value);
   }
 
   const kw = (liveSidebarSearch.value || searchKeyword.value).trim().toLowerCase();
@@ -1340,8 +1378,30 @@ const playLiveChannel = async (channel: LiveChannel) => {
     isLivePlayback.value = true;
     switchingChannelId.value = channel.id;
 
-    // 获取同款直链 (自动带防盗签名与自动鉴权握手)
-    const streamUrl = await LiveTvService.getStreamUrl(channel.id);
+    // P2P（tvbus://）频道：交给原生 TVBus 引擎全屏播放，不走 WebView 播放器
+    if (channel.isP2p) {
+      if (!TvBusService.isSupported()) {
+        switchingChannelId.value = null;
+        showLiveErrorToast(`⚠️ ${TVBUS_UNSUPPORTED_MESSAGE}`);
+        return;
+      }
+      await TvBusService.stop();
+      const result = await TvBusService.play(channel.playUrl || '', channel.name);
+      switchingChannelId.value = null;
+      if (result.type === 'started') {
+        currentLiveChannel.value = channel;
+        currentEpisodeName.value = channel.name;
+        isP2pNativePlaying.value = true;
+        showToast(`📡 P2P 引擎播放中：${channel.name}`, 2600);
+        savePlayingState();
+      } else {
+        showLiveErrorToast(`⚠️ ${result.message || 'P2P 播放失败'}`);
+      }
+      return;
+    }
+
+    // 获取同款直链 (自动带防盗签名与自动鉴权握手；自定义 M3U 频道直接使用固定流地址)
+    const streamUrl = await LiveTvService.getStreamUrl(channel.id, false, channel);
 
     // 确保当前依然停留在直播模式且未切换至其他频道（防异步返回错位）
     if (switchingChannelId.value === channel.id && currentNavMode.value === 'live') {
@@ -1383,33 +1443,60 @@ const playLiveChannel = async (channel: LiveChannel) => {
   }
 };
 
-// hd.rip 限流提示去重：每个冷却期（约 2 分钟）只弹一次，避免每次点频道都刷屏
-let lastHdripThrottleToastAt = 0;
+// 提示去重：避免连续点频道或自动刷新时错误提示刷屏
 const showLiveErrorToast = (msg: string) => {
-  const now = Date.now();
-  if (msg.includes('限流')) {
-    if (now - lastHdripThrottleToastAt < 110000) return;
-    lastHdripThrottleToastAt = now;
-  }
   showToast(msg, 3500);
 };
 
-// 当前设备无法解码 HEVC 时：自动切到同分类中最近的 H.264 频道
+// P2P（tvbus://）原生引擎播放状态与事件同步
+const isP2pNativePlaying = ref(false);
+TvBusService.addListener((event: TvBusEvent) => {
+  if (event.type === 'started') {
+    isP2pNativePlaying.value = true;
+  } else if (event.type === 'closed') {
+    isP2pNativePlaying.value = false;
+  } else if (event.type === 'error') {
+    isP2pNativePlaying.value = false;
+    if (event.message) showLiveErrorToast(`⚠️ ${event.message}`);
+  }
+});
+
+// 当前设备无法解码 HEVC 时：自动切到同分类中最近的 H.264 频道；
+// 同时也是直播起播失败的自动恢复路径（连续限次，防止在全是坏源的列表里无限跳台）
+const liveAutoSwitchAttempts = ref(0);
 const switchToH264Channel = () => {
   const list = filteredLiveChannels.value;
-  if (!list.length) return;
-  const currentId = currentLiveChannel.value?.id;
-  const isH264 = (codec?: string) => !codec || !/h\.?265|hevc|hvc1|hev1/i.test(codec);
+  if (!list.length || !currentLiveChannel.value) return;
+  if (liveAutoSwitchAttempts.value >= 4) {
+    liveAutoSwitchAttempts.value = 0;
+    showLiveErrorToast('⚠️ 连续多个频道都无法播放，请检查直播源地址或网络后，点击「刷新」重试');
+    return;
+  }
+  liveAutoSwitchAttempts.value++;
+  const currentId = currentLiveChannel.value.id;
+  const codec = currentLiveChannel.value.codec;
+  const preferH264 = (c: LiveChannel) => !c.codec || !/h\.?265|hevc|hvc1|hev1/i.test(c.codec);
   const start = Math.max(0, list.findIndex(c => c.id === currentId));
-  for (let step = 1; step <= list.length; step++) {
-    const candidate = list[(start + step) % list.length];
-    if (candidate.id !== currentId && isH264(candidate.codec)) {
-      showToast(`已切换到 H.264 频道：${candidate.name}`, 2500);
-      playLiveChannel(candidate);
-      return;
+  let candidate: LiveChannel | null = null;
+  if (codec && !preferH264(currentLiveChannel.value)) {
+    // HEVC 被禁播场景：优先找 H.264 频道
+    for (let step = 1; step <= list.length; step++) {
+      const c = list[(start + step) % list.length];
+      if (c.id !== currentId && preferH264(c)) { candidate = c; break; }
     }
   }
-  showToast('当前分类下没有可用的 H.264 频道，请切换其他分类再试', 3000);
+  if (!candidate) {
+    for (let step = 1; step <= list.length; step++) {
+      const c = list[(start + step) % list.length];
+      if (c.id !== currentId) { candidate = c; break; }
+    }
+  }
+  if (!candidate) {
+    showToast('当前分类下没有其他可尝试的频道，请切换其他分类再试', 3000);
+    return;
+  }
+  showToast(`频道不可用，正在尝试其他频道：${candidate.name}`, 2600);
+  playLiveChannel(candidate);
 };
 
 // 自动或手动强制刷新频道直链
@@ -1426,7 +1513,7 @@ const handleRefreshLiveStream = async (manualOrEvent?: boolean | Event) => {
   console.log('[Live] 触发强制刷新频道直链:', targetChannel.name, isManual ? '(手动)' : '(自动)');
   showToast(`正在刷新 [${targetChannel.name}] 直链...`, 2000);
   try {
-    const freshUrl = await LiveTvService.refreshStreamUrl(targetChannel.id);
+    const freshUrl = await LiveTvService.refreshStreamUrl(targetChannel.id, targetChannel);
     if (currentLiveChannel.value?.id !== targetChannel.id || currentNavMode.value !== 'live') {
       return;
     }
@@ -1684,6 +1771,10 @@ const closePlayer = () => {
   isLivePlayback.value = false;
   currentLiveChannel.value = null;
   currentInitialTime.value = 0;
+  if (isP2pNativePlaying.value) {
+    isP2pNativePlaying.value = false;
+    void TvBusService.stop();
+  }
   savePlayingState();
 
   if (wasVodPlayer) {
@@ -2262,7 +2353,9 @@ const {
   filteredLiveChannels,
   currentLiveChannel,
   selectedLiveCategory,
-  liveCategories,
+  liveCategories: liveCategories.value,
+  liveSourceConfigured,
+  hasAnyLiveChannels,
   currentLineIndex,
   currentEpisodeUrl,
   currentEpisodes,
@@ -2353,7 +2446,7 @@ onMounted(() => {
   // 1.5 后台预热接口热门搜索词（来自启用视频源的最近更新）
   void loadHotSearchKeywords();
 
-  // 2. 启动即握手 hd.rip 并自动拉取最新直播频道与直链
+  // 2. 启动即按 M3U 直播源自动拉取最新直播频道
   LiveTvService.initService();
 
   // 首屏缓存优先渲染，再后台静默刷新
