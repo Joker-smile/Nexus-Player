@@ -152,7 +152,8 @@ jobs:
           cd android
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleRelease
+          # 依赖仓库偶发抖动（Could not find / Could not resolve）时自动重试一次，避免整条发布流水线失败
+          ./gradlew assembleRelease --stacktrace || (echo "首次 Gradle 构建失败，重试一次..." && ./gradlew assembleRelease --stacktrace)
       - name: Collect APK
         run: |
           VERSION=$(node -p 'require("./package.json").version')

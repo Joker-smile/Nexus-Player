@@ -9,6 +9,12 @@ buildscript {
         }
         google()
         mavenCentral()
+        // CI 直连 Maven Central 偶发 404/超时（AGP 传递依赖 kotlin-stdlib、jsr305 解析失败），
+        // 追加腾讯云与 Google 托管的 Maven Central 镜像作为兜底；官方仓库仍优先
+        if (System.getenv("CI")) {
+            maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
+            maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        }
     }
     dependencies {
         classpath 'com.android.tools.build:gradle:8.13.0'
@@ -25,6 +31,11 @@ allprojects {
         }
         google()
         mavenCentral()
+        // 与 buildscript 保持一致：CI 下追加镜像兜底，避免子模块依赖解析偶发失败
+        if (System.getenv("CI")) {
+            maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
+            maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        }
     }
 }
 
