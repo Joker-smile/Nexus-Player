@@ -3,111 +3,116 @@
     <div class="modal-content glass-panel" :class="{ 'is-tv-keyboard-open': tvKeyboardOpen }">
       <div class="modal-header">
         <h2>⚙️ 播放源配置</h2>
-        <button type="button" class="close-btn" @click="$emit('close')">✕</button>
+        <button type="button" class="close-btn" @click="$emit('close')" aria-label="关闭">✕</button>
       </div>
 
-      <div v-if="!tvKeyboardOpen" class="warning-box">
-        <strong>⚠️ 风险提示：</strong>
-        <p>所有视频接口均来源于网络，开发者不对其合法性、安全性及稳定性负责。请谨慎使用不明来源的接口，仅作测试学习用途。</p>
-      </div>
-
-      <div class="live-source-section">
-        <div class="section-title">📺 直播源地址（M3U 播放列表）</div>
-        <div class="live-source-input-row">
-          <input
-            v-model="liveSourceUrl"
-            type="url"
-            class="live-source-input"
-            placeholder="https://freetv.us.ci/tvbus.m3u"
-            :readonly="tvKeyboardOpen"
-            @keydown.enter.prevent="saveSettings"
-          />
-          <button
-            v-if="!tvKeyboardOpen && liveSourceUrl"
-            type="button"
-            class="clear-live-btn"
-            @click="liveSourceUrl = ''"
-          >清空</button>
+      <div class="modal-body">
+        <div v-if="!tvKeyboardOpen" class="warning-box">
+          <strong>⚠️ 风险提示：</strong>
+          <p>所有视频接口均来源于网络，开发者不对其合法性、安全性及稳定性负责。请谨慎使用不明来源的接口，仅作测试学习用途。</p>
         </div>
-        <div v-if="!tvKeyboardOpen" class="live-source-actions">
-          <button
-            type="button"
-            class="live-source-edit-btn"
-            data-modal-autofocus
-            @click="openTvKeyboard"
-          >⌨️ 编辑地址</button>
-          <button
-            type="button"
-            class="live-source-preset-btn"
-            @click="useDefaultLiveSource"
-          >✨ 恢复默认地址</button>
-        </div>
-        <p class="field-hint">
-          默认使用 {{ DEFAULT_LIVE_SOURCE_URL }}（FreeTV P2P 台标源，含港台等 P2P 频道，需设备支持 UDP 直连）；
-          可填写其他 http(s) M3U 地址替换（直连源示例：https://freetv.us.ci/live.m3u），留空保存将恢复默认直播源。
-          遥控器可按 OK 进入「编辑地址」。模拟器/受限网络下 P2P 频道可能无法播放，请改用直连源。
-        </p>
-        <p v-if="formError" class="field-error">{{ formError }}</p>
 
-        <!-- TV 遥控器屏幕键盘：D-pad 移动焦点，OK 输入字符，BACK 收起 -->
-        <div v-if="tvKeyboardOpen" class="tv-url-keyboard">
-          <div class="tv-url-toolbar">
+        <div class="live-source-section">
+          <div class="section-title">📺 直播源地址（M3U 播放列表）</div>
+          <div class="live-source-input-row">
+            <input
+              v-model="liveSourceUrl"
+              type="url"
+              class="live-source-input"
+              placeholder="https://freetv.us.ci/live.m3u"
+              :readonly="tvKeyboardOpen"
+              @keydown.enter.prevent="saveSettings"
+            />
+            <button
+              v-if="!tvKeyboardOpen && liveSourceUrl"
+              type="button"
+              class="clear-live-btn"
+              @click="liveSourceUrl = ''"
+            >清空</button>
+          </div>
+          <div v-if="!tvKeyboardOpen" class="live-source-actions">
             <button
               type="button"
-              class="tv-url-tool"
-              data-modal-back
-              @click="closeTvKeyboard"
-            >↩ 收起键盘</button>
-            <button type="button" class="tv-url-tool" @click="removeLastChar">⌫ 删除</button>
-            <button type="button" class="tv-url-tool" @click="liveSourceUrl = ''">清空</button>
-            <button type="button" class="tv-url-tool is-primary" @click="closeTvKeyboard">✓ 完成</button>
+              class="live-source-edit-btn"
+              data-modal-autofocus
+              @click="openTvKeyboard"
+            >⌨️ 编辑地址</button>
+            <button
+              type="button"
+              class="live-source-preset-btn"
+              @click="useDefaultLiveSource"
+            >✨ 恢复默认地址</button>
           </div>
-          <div class="tv-url-keyboard-body">
-            <div
-              v-for="(row, rowIdx) in TV_KEYBOARD_ROWS"
-              :key="rowIdx"
-              class="tv-url-row"
-            >
-              <button
-                v-for="key in row"
-                :key="key"
-                type="button"
-                class="tv-url-key"
-                :class="{ 'is-wide': key.length > 1 }"
-                @click="appendTvKey(key)"
-              >{{ key }}</button>
-            </div>
-          </div>
-          <p class="tv-url-tip">方向键移动 · OK 输入 · 返回键收起键盘</p>
-        </div>
-      </div>
+          <p v-if="formError" class="field-error">{{ formError }}</p>
 
-      <template v-if="!tvKeyboardOpen">
-        <div class="section-title sources-title">🎬 点播视频源</div>
-        <div class="sources-list">
-          <div v-for="(source, index) in sources" :key="source.id" class="source-item">
-            <div class="source-info">
-              <input type="checkbox" v-model="source.isActive" />
-              <div class="source-inputs">
-                <input type="text" v-model="source.name" placeholder="节点名称" />
-                <input type="text" v-model="source.url" placeholder="视频列表接口 (MacCMS API, 例如: https://cj.lziapi.com/api.php/provide/vod/)" />
+          <!-- TV 遥控器屏幕键盘：D-pad 移动焦点，OK 输入字符，BACK 收起 -->
+          <div v-if="tvKeyboardOpen" class="tv-url-keyboard">
+            <div class="tv-url-toolbar">
+              <button
+                type="button"
+                class="tv-url-tool"
+                data-modal-back
+                @click="closeTvKeyboard"
+              >↩ 收起键盘</button>
+              <button type="button" class="tv-url-tool" @click="removeLastChar">⌫ 删除</button>
+              <button type="button" class="tv-url-tool" @click="liveSourceUrl = ''">清空</button>
+              <button type="button" class="tv-url-tool is-primary" @click="closeTvKeyboard">✓ 完成</button>
+            </div>
+            <div class="tv-url-keyboard-body">
+              <div
+                v-for="(row, rowIdx) in TV_KEYBOARD_ROWS"
+                :key="rowIdx"
+                class="tv-url-row"
+              >
+                <button
+                  v-for="key in row"
+                  :key="key"
+                  type="button"
+                  class="tv-url-key"
+                  :class="{ 'is-wide': key.length > 1 }"
+                  :style="{ flexGrow: Math.max(1, key.length) }"
+                  @click="appendTvKey(key)"
+                >{{ key }}</button>
               </div>
             </div>
-            <button type="button" class="delete-btn" @click="removeSource(index)">删除</button>
+            <p class="tv-url-tip">方向键移动 · OK 输入 · 返回键收起键盘</p>
           </div>
         </div>
-      </template>
 
-      <div class="modal-actions">
-        <button v-if="!tvKeyboardOpen" type="button" class="add-btn" @click="addSource">➕ 添加自定义接口</button>
-        <button v-if="!tvKeyboardOpen" type="button" class="reset-btn" @click="resetToDefault">重置为默认</button>
-        <button type="button" class="save-btn" @click="saveSettings">保存并刷新</button>
+        <template v-if="!tvKeyboardOpen">
+          <div class="section-title sources-title">🎬 点播视频源</div>
+          <div class="sources-list">
+            <div v-for="(source, index) in sources" :key="source.id" class="source-item">
+              <div class="source-row">
+                <input type="checkbox" class="source-checkbox" v-model="source.isActive" />
+                <input type="text" class="source-name-input" v-model="source.name" placeholder="节点名称" />
+                <button type="button" class="delete-btn" @click="removeSource(index)">删除</button>
+              </div>
+              <input
+                type="text"
+                class="source-url-input"
+                v-model="source.url"
+                placeholder="视频列表接口 URL（如 https://.../api.php/provide/vod/）"
+              />
+            </div>
+          </div>
+        </template>
       </div>
 
-      <div v-if="!tvKeyboardOpen" class="about-footer">
-        <span class="app-version">Nexus Player v{{ appVersion }}</span>
-        <button type="button" class="update-btn" @click="$emit('openCacheManager')">🗂 缓存管理</button>
-        <button type="button" class="update-btn" @click="checkUpdate">检查更新</button>
+      <div v-if="!tvKeyboardOpen" class="modal-footer">
+        <div class="modal-actions">
+          <button type="button" class="add-btn" @click="addSource">➕ 添加自定义接口</button>
+          <button type="button" class="reset-btn" @click="resetToDefault">重置为默认</button>
+          <button type="button" class="save-btn" @click="saveSettings">保存并刷新</button>
+        </div>
+
+        <div class="about-footer">
+          <span class="app-version">Nexus Player v{{ appVersion }}</span>
+          <div class="about-actions">
+            <button type="button" class="update-btn" @click="$emit('openCacheManager')">🗂 缓存管理</button>
+            <button type="button" class="update-btn" @click="checkUpdate">检查更新</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -221,11 +226,18 @@ const resetToDefault = () => {
   liveSourceUrl.value = SettingsService.getLiveSourceUrl();
   formError.value = '';
   tvKeyboardOpen.value = false;
+  // 重置会同时清掉自定义直播源，立即触发刷新让设置马上生效
+  emit('saved');
 };
 
 const saveSettings = () => {
   formError.value = '';
-  const liveUrl = liveSourceUrl.value.trim();
+  let liveUrl = liveSourceUrl.value.trim();
+  // 未填协议时自动补 https://（很多用户直接粘贴域名导致校验失败、保存"不起效"）
+  if (liveUrl && !/^https?:\/\//i.test(liveUrl)) {
+    liveUrl = `https://${liveUrl}`;
+    liveSourceUrl.value = liveUrl;
+  }
   if (liveUrl && !isValidLiveSourceUrl(liveUrl)) {
     formError.value = '直播源地址格式不正确，请输入以 http:// 或 https:// 开头的 M3U 链接';
     return;
@@ -244,151 +256,156 @@ const saveSettings = () => {
 <style scoped>
 .modal-overlay {
   position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(8px);
+  inset: 0;
   z-index: 100000;
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 12px;
+  background: rgba(0, 0, 0, 0.72);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
 .modal-content {
-  width: 90%;
-  max-width: 600px;
-  max-height: 85vh;
-  overflow-y: auto;
+  width: min(560px, 100%);
+  max-height: 88vh;
+  max-height: 88dvh;
+  margin: 0;
   display: flex;
   flex-direction: column;
-  padding: 24px;
-  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border-radius: 16px;
+  box-shadow: var(--shadow-main);
 }
 
 .modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .modal-header h2 {
   margin: 0;
-  font-size: 1.5rem;
+  min-width: 0;
+  font-size: 1.08rem;
+  line-height: 1.3;
   color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .close-btn {
-  background: none;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
   color: var(--text-muted);
-  font-size: 1.5rem;
+  font-size: 1rem;
+  line-height: 1;
   cursor: pointer;
-  transition: color 0.2s;
+  transition: background 0.2s, color 0.2s;
 }
 .close-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
   color: #fff;
 }
 
+.modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 12px 14px 6px;
+}
+
 .warning-box {
-  background: rgba(239, 68, 68, 0.1);
-  border-left: 4px solid #ef4444;
-  padding: 12px 16px;
-  margin-bottom: 20px;
-  border-radius: 4px;
-  flex-shrink: 0;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-left: 3px solid #ef4444;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.08);
 }
 .warning-box strong {
-  color: #ef4444;
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: 3px;
+  color: #ef4444;
+  font-size: 0.8rem;
 }
 .warning-box p {
   margin: 0;
-  font-size: 0.9rem;
   color: #fca5a5;
+  font-size: 0.74rem;
   line-height: 1.5;
+  word-break: break-word;
 }
 
 .live-source-section {
-  flex-shrink: 0;
-  margin-bottom: 18px;
-  padding: 12px;
-  border-radius: var(--radius-md);
+  margin-bottom: 12px;
+  padding: 10px 12px 12px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .section-title {
-  font-size: 0.92rem;
-  font-weight: 700;
+  margin-bottom: 8px;
   color: var(--text-main);
-  margin-bottom: 10px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.4;
 }
 
 .sources-title {
-  flex-shrink: 0;
+  margin-top: 2px;
+  margin-bottom: 8px;
 }
 
 .live-source-input-row {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 8px;
 }
 
 .live-source-input {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
-  background: rgba(0, 0, 0, 0.3);
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
   border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
   color: #fff;
-  padding: 9px 12px;
-  border-radius: 4px;
-  font-size: 0.9rem;
+  font-size: 0.82rem;
 }
 .live-source-input:focus {
   outline: none;
   border-color: var(--accent-primary);
 }
 
-.live-source-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.live-source-edit-btn,
-.live-source-preset-btn {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  padding: 7px 12px;
-  border-radius: 6px;
-  font-size: 0.82rem;
-  cursor: pointer;
-  transition: background 0.2s, border-color 0.2s;
-}
-.live-source-edit-btn:hover,
-.live-source-preset-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
-.live-source-preset-btn {
-  border-color: rgba(200, 147, 60, 0.45);
-  color: #e7c37c;
-}
-
 .clear-live-btn {
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
-  border: none;
-  padding: 0 12px;
-  border-radius: 4px;
-  font-size: 0.85rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 0.2s;
 }
@@ -396,40 +413,78 @@ const saveSettings = () => {
   background: rgba(255, 255, 255, 0.2);
 }
 
-.field-hint {
-  margin: 8px 0 0;
-  font-size: 0.8rem;
-  line-height: 1.5;
-  color: var(--text-muted);
+/* 两列等宽网格：窄屏也不会因固定最小宽度被迫折成上下两行 */
+.live-source-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.live-source-edit-btn,
+.live-source-preset-btn {
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+.live-source-edit-btn:hover,
+.live-source-preset-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+.live-source-preset-btn {
+  border-color: rgba(200, 147, 60, 0.45);
+  color: #e7c37c;
 }
 
 .field-error {
   margin: 8px 0 0;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   color: #fca5a5;
+  line-height: 1.45;
+  word-break: break-word;
 }
 
 /* TV 遥控器屏幕键盘 */
 .tv-url-keyboard {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .tv-url-toolbar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .tv-url-tool {
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
   background: rgba(255, 255, 255, 0.1);
   color: #f3f4f6;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  padding: 6px 10px;
-  border-radius: 6px;
-  font-size: 0.78rem;
+  font-size: 0.74rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 .tv-url-tool.is-primary {
@@ -442,35 +497,36 @@ const saveSettings = () => {
 .tv-url-keyboard-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .tv-url-row {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-wrap: nowrap;
+  gap: 4px;
 }
 
 .tv-url-key {
-  min-width: 32px;
-  height: 32px;
-  padding: 0 7px;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 34px;
+  padding: 0 2px;
   border-radius: 5px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(0, 0, 0, 0.32);
   color: #f3f4f6;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
 }
 .tv-url-key.is-wide {
-  font-size: 0.74rem;
+  font-size: 0.64rem;
   font-family: inherit;
-  padding: 0 9px;
 }
 .tv-url-key:hover {
   background: rgba(200, 147, 60, 0.22);
@@ -479,118 +535,137 @@ const saveSettings = () => {
 
 .tv-url-tip {
   margin: 8px 0 0;
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   color: var(--text-muted);
   text-align: center;
 }
 
 .sources-list {
-  flex: 1;
-  min-height: 80px;
-  max-height: 220px;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin-bottom: 20px;
-  padding-right: 8px;
+  gap: 8px;
+  padding-bottom: 2px;
 }
 
 .source-item {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: rgba(255, 255, 255, 0.05);
-  padding: 12px;
-  border-radius: var(--radius-md);
-  gap: 12px;
-}
-
-.source-info {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-}
-
-.source-info input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
-  cursor: pointer;
-}
-
-.source-inputs {
-  display: flex;
   flex-direction: column;
   gap: 8px;
-  flex: 1;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-.source-inputs input {
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #fff;
-  padding: 8px 12px;
-  border-radius: 4px;
-  font-size: 0.9rem;
-  width: 100%;
+.source-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
 }
-.source-inputs input:focus {
+
+.source-checkbox {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--accent-primary);
+}
+
+.source-name-input,
+.source-url-input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #fff;
+  font-size: 0.8rem;
+}
+.source-url-input {
+  font-size: 0.74rem;
+  color: #cfd4dc;
+}
+.source-name-input:focus,
+.source-url-input:focus {
   outline: none;
   border-color: var(--accent-primary);
 }
 
 .delete-btn {
-  background: rgba(239, 68, 68, 0.2);
-  color: #fca5a5;
-  border: none;
-  padding: 8px 12px;
-  border-radius: 4px;
-  white-space: nowrap;
   flex-shrink: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background 0.2s;
 }
 .delete-btn:hover {
-  background: rgba(239, 68, 68, 0.4);
+  background: rgba(239, 68, 68, 0.38);
 }
 
+/* 固定底部操作区 */
+.modal-footer {
+  flex-shrink: 0;
+  padding: 10px 14px max(12px, env(safe-area-inset-bottom, 12px));
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(14, 16, 20, 0.6);
+}
+
+/* 窄屏两行网格：添加/重置 等宽一行，保存全宽主按钮 */
 .modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
-.add-btn, .reset-btn, .save-btn {
-  padding: 10px 16px;
-  border-radius: var(--radius-md);
-  font-weight: bold;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
+.add-btn,
+.reset-btn,
+.save-btn {
+  min-width: 0;
+  height: 40px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   border: none;
-  transition: all 0.2s;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background 0.2s, opacity 0.2s;
 }
 
 .add-btn {
+  grid-column: 1;
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
-  margin-right: auto;
 }
-.add-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
-
 .reset-btn {
+  grid-column: 2;
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
 }
+.add-btn:hover,
 .reset-btn:hover {
   background: rgba(255, 255, 255, 0.2);
 }
 
 .save-btn {
+  grid-column: 1 / -1;
   background: var(--accent-gradient);
   color: #141414;
 }
@@ -598,39 +673,83 @@ const saveSettings = () => {
   opacity: 0.9;
 }
 
-/* 关于与更新信息 */
 .about-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 16px;
-  padding-top: 14px;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--border-color);
 }
 
 .app-version {
-  font-size: 0.8rem;
+  min-width: 0;
+  font-size: 0.72rem;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.about-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .update-btn {
-  padding: 7px 14px;
-  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
   border: 1px solid rgba(200, 147, 60, 0.4);
   background: rgba(200, 147, 60, 0.12);
   color: #d6a54c;
-  font-size: 0.82rem;
+  font-size: 0.72rem;
   font-weight: 600;
   white-space: nowrap;
-  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.2s, border-color 0.2s;
 }
-
 .update-btn:hover {
   background: rgba(200, 147, 60, 0.22);
   border-color: rgba(200, 147, 60, 0.65);
+}
+
+/* 宽屏（平板横屏/桌面）：主操作与屏幕键盘工具栏恢复同一行，避免多余换行 */
+@media (min-width: 560px) {
+  .modal-actions {
+    grid-template-columns: 1.35fr 1fr 1fr;
+  }
+  .save-btn {
+    grid-column: auto;
+  }
+  .tv-url-toolbar {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* 超窄屏（360dp 及以下）进一步收紧内边距，保证内容不贴边 */
+@media (max-width: 360px) {
+  .modal-overlay {
+    padding: 8px;
+  }
+  .modal-header {
+    padding: 10px 12px 8px;
+  }
+  .modal-body {
+    padding: 10px 10px 4px;
+  }
+  .modal-footer {
+    padding: 8px 10px max(10px, env(safe-area-inset-bottom, 10px));
+  }
+  .live-source-section {
+    padding: 9px 10px 10px;
+  }
+  .source-item {
+    padding: 8px;
+  }
 }
 </style>

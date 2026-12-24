@@ -22,9 +22,6 @@ import java.util.concurrent.Executors;
  */
 public final class TvBusEngine {
     private static final String TAG = "TvBusEngine";
-    /** TVBus 本地播放/服务端口，避开 CacheServer 等动态端口 */
-    private static final int PLAY_PORT = 28900;
-    private static final int SERV_PORT = 28901;
 
     public interface Listener {
         void onEvent(String event, JSONObject data);
@@ -44,6 +41,7 @@ public final class TvBusEngine {
         t.setDaemon(true);
         return t;
     });
+
 
     public static TvBusEngine get() {
         if (sInstance == null) {
@@ -187,8 +185,7 @@ public final class TvBusEngine {
                         emit("error", single("message", "P2P 引擎初始化失败（libtvcore 加载失败）"));
                         return;
                     }
-                    core.setPlayPort(PLAY_PORT);
-                    core.setServPort(SERV_PORT);
+                    // 使用引擎默认端口（与官方 demo 一致，自定义端口在部分设备上会导致连接失败）
                     core.setTVListener(new TVListener() {
                         @Override
                         public void onInited(String result) {

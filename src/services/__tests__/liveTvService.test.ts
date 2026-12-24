@@ -38,7 +38,7 @@ describe('M3U 直播源', () => {
     installLiveTestStorage();
   });
 
-  it('未配置自定义地址时默认拉取 https://freetv.us.ci/tvbus.m3u 并解析频道', async () => {
+  it('未配置自定义地址时默认拉取 https://freetv.us.ci/live.m3u 并解析频道', async () => {
     const fetchMock = installFetchSuccess();
     vi.stubGlobal('fetch', fetchMock);
 
@@ -55,7 +55,7 @@ describe('M3U 直播源', () => {
       logo: 'https://freetv.us.ci/cctv1.png',
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toContain(encodeURIComponent('https://freetv.us.ci/tvbus.m3u'));
+    expect(String(fetchMock.mock.calls[0][0])).toContain(encodeURIComponent('https://freetv.us.ci/live.m3u'));
 
     const streamUrl = await LiveTvService.getStreamUrl(channels[0].id, false, channels[0]);
     expect(streamUrl).toBe('https://cdn.example.com/cctv1.m3u8');
@@ -71,7 +71,7 @@ describe('M3U 直播源', () => {
     const channels = await LiveTvService.getChannels(true);
     expect(channels).toHaveLength(2);
     expect(String(fetchMock.mock.calls[0][0])).toContain(encodeURIComponent(customUrl));
-    expect(String(fetchMock.mock.calls[0][0])).not.toContain(encodeURIComponent('https://freetv.us.ci/tvbus.m3u'));
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain(encodeURIComponent('https://freetv.us.ci/live.m3u'));
   });
 
   it('M3U 源拉取失败时返回明确错误，不会回退其他直播接口', async () => {

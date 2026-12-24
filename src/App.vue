@@ -305,6 +305,7 @@
         :needsSourceSetup="liveNeedsSourceSetup"
         :loadError="liveLoadError"
         :isP2pPlaying="isP2pNativePlaying"
+        :p2pTapSeq="p2pTapSeq"
         :isTvDevice="isTvDevice"
         :isTvFocusActive="isTvFocusActive"
         :liveFocusArea="liveFocusArea"
@@ -1388,25 +1389,54 @@ const playLiveChannel = async (channel: LiveChannel) => {
     isLivePlayback.value = true;
     switchingChannelId.value = channel.id;
 
-    // P2P（tvbus://）频道：交给原生 TVBus 引擎全屏播放，不走 WebView 播放器
+    // P2P（tvbus://）频道：原生视频覆盖层叠加在播放框位置，
+    // 频道列表/换台/全屏等交互全部沿用应用原有 UI
     if (channel.isP2p) {
       if (!TvBusService.isSupported()) {
         switchingChannelId.value = null;
         showLiveErrorToast(`⚠️ ${TVBUS_UNSUPPORTED_MESSAGE}`);
         return;
       }
-      await TvBusService.stop();
-      const result = await TvBusService.play(channel.playUrl || '', channel.name);
+      // 与直连频道一致地渲染直播舞台（P2P 时播放框为原生视频占位）
+      currentLiveChannel.value = channel;
+      currentEpisodeName.value = channel.name;
+      currentEpisodeUrl.value = channel.playUrl || '';
+      externalPlayerError.value = '';
+      activeVideo.value = {
+        id: `live_${channel.id}`,
+        title: channel.name,
+        cover: channel.logo || '',
+        type: `电视直播 · ${channel.category}`,
+        year: '实时',
+        area: channel.category,
+        actor: '',
+        director: '',
+        desc: channel.intro || 'P2P 直播 · 原生引擎播放',
+        remarks: 'P2P',
+        updateTime: 'LIVE',
+        lines: [
+          {
+            sourceName: 'P2P 引擎',
+            episodes: [{ name: channel.name, url: channel.playUrl || '' }]
+          }
+        ]
+      };
+      currentLineIndex.value = 0;
+      currentInitialTime.value = 0;
+      liveReloadSeq.value = 0;
+      liveStreamVersion.value++;
+      isP2pNativePlaying.value = true;
       switchingChannelId.value = null;
-      if (result.type === 'started') {
-        currentLiveChannel.value = channel;
-        currentEpisodeName.value = channel.name;
-        isP2pNativePlaying.value = true;
-        showToast(`📡 P2P 引擎播放中：${channel.name}`, 2600);
-        savePlayingState();
-      } else {
+      triggerTvOsd();
+      await nextTick();
+      const rect = getP2pOverlayRect();
+      const result = await TvBusService.play(channel.playUrl || '', channel.name, rect || undefined);
+      if (result.type === 'error') {
+        isP2pNativePlaying.value = false;
+        void TvBusService.stop();
         showLiveErrorToast(`⚠️ ${result.message || 'P2P 播放失败'}`);
       }
+      savePlayingState();
       return;
     }
 
@@ -1460,16 +1490,46 @@ const showLiveErrorToast = (msg: string) => {
 
 // P2P（tvbus://）原生引擎播放状态与事件同步
 const isP2pNativePlaying = ref(false);
+// 原生视频被点击 → 通知 LivePlayerPage 切换 HUD
+const p2pTapSeq = ref(0);
 TvBusService.addListener((event: TvBusEvent) => {
   if (event.type === 'started') {
     isP2pNativePlaying.value = true;
   } else if (event.type === 'closed') {
     isP2pNativePlaying.value = false;
+  } else if (event.type === 'tap') {
+    p2pTapSeq.value++;
   } else if (event.type === 'error') {
     isP2pNativePlaying.value = false;
+    void TvBusService.stop();
     if (event.message) showLiveErrorToast(`⚠️ ${event.message}`);
   }
 });
+
+/** 计算 P2P 播放框在屏幕上的位置（dp；与 WebView CSS 像素 1:1） */
+const getP2pOverlayRect = () => {
+  try {
+    const el = document.querySelector<HTMLElement>('.p2p-native-frame');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return null;
+    return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+  } catch {
+    return null;
+  }
+};
+
+/** 同步原生覆盖层位置；hidden=true（抽屉/弹窗打开）时隐藏画面（声音继续） */
+const updateP2pOverlayLayout = (hidden: boolean) => {
+  if (hidden) {
+    void TvBusService.layout({ x: 0, y: 0, w: 0, h: 0 });
+    return;
+  }
+  const rect = getP2pOverlayRect();
+  if (rect) {
+    void TvBusService.layout(rect);
+  }
+};
 
 // 当前设备无法解码 HEVC 时：自动切到同分类中最近的 H.264 频道；
 // 同时也是直播起播失败的自动恢复路径（连续限次，防止在全是坏源的列表里无限跳台）
@@ -2395,6 +2455,29 @@ const {
   showToast,
 });
 
+// P2P 原生覆盖层布局联动：抽屉/TV 菜单/弹窗打开时隐藏画面（声音继续），关闭后恢复；
+// 窗口尺寸变化时同步位置。（须在 useTvRemote 解构之后注册）
+const anyLiveUiOverlayOpen = computed(() =>
+  showLiveChannelDrawer.value ||
+  showTvDrawer.value ||
+  showTvMainMenu.value ||
+  showSettingsModal.value ||
+  showLibraryModal.value ||
+  showCacheManagerModal.value
+);
+watch(anyLiveUiOverlayOpen, open => {
+  if (isP2pNativePlaying.value) {
+    nextTick(() => updateP2pOverlayLayout(open));
+  }
+});
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', () => {
+    if (isP2pNativePlaying.value && !anyLiveUiOverlayOpen.value) {
+      updateP2pOverlayLayout(false);
+    }
+  });
+}
+
 // 点击频道列表选择频道
 const selectLiveChannelFromList = (ch: LiveChannel, idx: number) => {
   onSelectLiveChannel(ch, idx);
@@ -2409,6 +2492,10 @@ watch(isLiveFullscreen, (full) => {
   } else if (typeof document === 'undefined' || !document.fullscreenElement) {
     setImmersive(false);
     unlockOrientation();
+  }
+  // P2P 原生覆盖层位置随全屏状态变化同步
+  if (isP2pNativePlaying.value) {
+    nextTick(() => updateP2pOverlayLayout(false));
   }
 });
 

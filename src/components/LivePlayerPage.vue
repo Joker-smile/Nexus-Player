@@ -55,7 +55,7 @@
       @touchstart.passive="handleTouchStart"
       @touchend.passive="handleTouchEnd"
     >
-      <template v-if="hasActiveStream">
+      <template v-if="hasActiveStream && !isP2pPlaying">
         <div class="iptv-player-container live-player-shell">
           <div class="iptv-player-frame live-player-canvas">
             <PlayerView              :key="currentChannel ? `${currentChannel.id}_${liveStreamVersion}` : 'none'"
@@ -79,13 +79,10 @@
         </div>
       </template>
 
-      <!-- P2P（tvbus）频道：由原生引擎全屏播放，此处展示状态面板 -->
-      <div v-else-if="isP2pPlaying && currentChannel" class="iptv-p2p-screen">
-        <div class="iptv-p2p-content">
-          <div class="iptv-p2p-icon">📡</div>
-          <h2>P2P 原生引擎播放中</h2>
-          <p class="iptv-p2p-channel">{{ currentChannel.name }} · {{ currentChannel.category }}</p>
-          <p class="iptv-p2p-tip">视频正在独立的原生 P2P 播放器中播放，按返回键（BACK）退出后回到此处</p>
+      <!-- P2P（tvbus）频道：原生视频覆盖层叠加在此占位框上，频道列表/换台/全屏沿用应用原有交互 -->
+      <div v-else-if="hasActiveStream" class="iptv-player-container live-player-shell">
+        <div class="iptv-player-frame live-player-canvas p2p-native-frame">
+          <div class="p2p-native-placeholder">📡 P2P 引擎连接中...</div>
         </div>
       </div>
 
@@ -104,7 +101,7 @@
           </h2>
           <p v-if="loadError" class="iptv-standby-error">{{ loadError }}</p>
           <p v-else-if="needsSourceSetup">
-            请在设置中检查 M3U 播放列表地址（默认 https://freetv.us.ci/tvbus.m3u），保存后即可自动刷新频道。
+            请在设置中检查 M3U 播放列表地址（默认 https://freetv.us.ci/live.m3u），保存后即可自动刷新频道。
           </p>
           <p v-else>按遥控器菜单键或点击屏幕可打开频道列表与设置</p>
           <div class="standby-actions">
@@ -418,6 +415,7 @@ const props = defineProps<{
   needsSourceSetup?: boolean;
   loadError?: string;
   isP2pPlaying?: boolean;
+  p2pTapSeq?: number;
   isTvDevice: boolean;
   isTvFocusActive: boolean;
   liveFocusArea: 'channel' | 'cat' | 'spatial';
@@ -651,8 +649,18 @@ watch(effectiveDrawerOpen, (open) => {
 });
 
 // 换台时短暂亮起 HUD 让用户确认台名
-watch(() => props.currentChannel?.id, () => {
-  if (props.currentChannel) {
+watch(() => props.currentChannel?.id, () => {  if (props.currentChannel) {
+    revealHud();
+  }
+});
+
+// P2P 原生视频被点击：与点击播放器一致，切换 HUD 显隐
+watch(() => props.p2pTapSeq, () => {
+  if (!props.hasActiveStream || effectiveDrawerOpen.value) return;
+  if (hudVisible.value) {
+    hudVisible.value = false;
+    clearHudTimer();
+  } else {
     revealHud();
   }
 });
@@ -776,46 +784,20 @@ onBeforeUnmount(() => {
   word-break: break-word;
 }
 
-/* P2P 原生引擎播放状态页 */
-.iptv-p2p-screen {
+/* P2P 原生视频覆盖层占位框（原生画面叠加其上） */
+.p2p-native-frame {
+  background: #000;
+}
+
+.p2p-native-placeholder {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 50% 40%, rgba(45, 55, 72, 0.96), rgba(10, 12, 16, 0.98));
-  z-index: 5;
-}
-
-.iptv-p2p-content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  text-align: center;
-  padding: 24px;
-  max-width: 520px;
-}
-
-.iptv-p2p-icon {
-  font-size: 40px;
-}
-
-.iptv-p2p-content h2 {
-  font-size: 18px;
-  color: #f6d799;
-}
-
-.iptv-p2p-channel {
-  font-size: 14px;
-  color: #e5e7eb;
-  font-weight: 700;
-}
-
-.iptv-p2p-tip {
-  font-size: 12.5px;
-  color: var(--text-muted);
-  line-height: 1.6;
+  font-size: 13px;
+  color: #9aa0a8;
+  background: #000;
 }
 
 .iptv-p2p-badge {
@@ -847,6 +829,10 @@ onBeforeUnmount(() => {
   font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .iptv-config-source-btn {
@@ -872,7 +858,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-/* 顶部悬浮 HUD */
+/* 顶部悬浮 HUD：单行不换行，左（返回+台标）右（操作按钮）自适应压缩 */
 .live-hud-top {
   position: absolute;
   top: 0;
@@ -884,10 +870,10 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  row-gap: 8px;
+  flex-wrap: nowrap;
   gap: 12px;
   pointer-events: none;
+  overflow: hidden;
 }
 
 .live-hud-top-left {
@@ -995,8 +981,8 @@ onBeforeUnmount(() => {
 }
 
 .live-hud-btn {
-  height: 32px;
-  padding: 0 11px;
+  height: 34px;
+  padding: 0 12px;
   border-radius: 999px;
   background: rgba(20, 22, 26, 0.72);
   backdrop-filter: blur(10px);
@@ -1006,9 +992,11 @@ onBeforeUnmount(() => {
   font-weight: 500;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .live-hud-btn:hover {
@@ -1528,6 +1516,89 @@ onBeforeUnmount(() => {
 .live-drawer-fade-enter-from .live-drawer-panel,
 .live-drawer-fade-leave-to .live-drawer-panel {
   transform: translateX(-100%);
+}
+
+/* 平板/中屏（≤1024px）自适应：图标按钮 + 徽标收纳，保证单行不折叠不越界 */
+@media (max-width: 1024px) {
+  .live-hud-top {
+    padding: max(10px, env(safe-area-inset-top, 10px)) 12px 18px;
+    gap: 8px;
+  }
+
+  .live-hud-top-left {
+    gap: 8px;
+  }
+
+  .live-hud-back-btn {
+    height: 32px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  .live-hud-channel-badge {
+    gap: 6px;
+  }
+
+  .live-hud-logo {
+    width: 22px;
+    height: 22px;
+  }
+
+  .live-hud-name {
+    font-size: 13.5px;
+    max-width: 36vw;
+  }
+
+  /* 徽标收纳，优先保台名 */
+  .live-hud-live-pill,
+  .live-hud-codec {
+    display: none;
+  }
+
+  /* 操作按钮统一为等宽圆形图标按钮，不换行不挤压 */
+  .live-hud-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    font-size: 15px;
+  }
+
+  .hud-btn-text {
+    display: none;
+  }
+
+  .live-hud-bottom {
+    left: 12px;
+    right: 12px;
+    bottom: calc(62px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .live-drawer-trigger-btn {
+    height: 34px;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+
+  .live-hud-program {
+    max-width: min(360px, 44vw);
+    padding: 4px 10px;
+  }
+
+  .program-intro {
+    max-width: 40vw;
+  }
+
+  .iptv-play-first-btn,
+  .iptv-config-source-btn,
+  .standby-back-btn {
+    height: 38px;
+    font-size: 12.5px;
+    padding: 0 16px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 /* 手机窄屏 HUD 紧凑化：优先保证「返回点播」与四个操作按钮完整可点 */

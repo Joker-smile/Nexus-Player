@@ -1596,7 +1596,32 @@ defineExpose({
   padding: 24px 32px;
   border-radius: var(--radius-md);
   text-align: center;
-  max-width: 400px;
+  max-width: min(400px, 92%);
+}
+
+@media (max-width: 1024px) {
+  .error-box {
+    padding: 14px 18px;
+  }
+
+  .error-icon {
+    font-size: 28px;
+    margin-bottom: 8px;
+  }
+
+  .error-msg {
+    font-size: 12.5px;
+    margin-bottom: 10px;
+    word-break: break-word;
+  }
+
+  .retry-btn {
+    padding: 8px 14px;
+    font-size: 12.5px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 .error-icon {
