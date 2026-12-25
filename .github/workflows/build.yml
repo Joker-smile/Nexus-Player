@@ -1,0 +1,414 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Unit tests
+        run: pnpm test:run
+      - name: Production build
+        run: pnpm build
+
+  # 预创建草稿 Release：三个构建 job 直接把安装包上传到 Release（不占用 Actions artifact 配额）
+  prepare-release:
+    name: Prepare draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve version
+        id: pkg
+        run: echo "VERSION=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Delete existing release & tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete "v${{ steps.pkg.outputs.VERSION }}" --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v${{ steps.pkg.outputs.VERSION }}" \
+            -R "$GITHUB_REPOSITORY" \
+            --draft \
+            --title "Nexus Player v${{ steps.pkg.outputs.VERSION }}" \
+            --notes "构建进行中，安装包稍后上传…"
+
+  build-windows:
+    name: Build Windows Portable
+    needs: [verify, prepare-release]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build Windows Portable
+        run: pnpm build && npx electron-builder --win portable --publish never
+      - name: Upload exe to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $VERSION = node -p 'require("./package.json").version'
+          gh release upload "v$VERSION" -R "$env:GITHUB_REPOSITORY" --clobber (Get-ChildItem release -Filter *.exe).FullName
+
+  build-macos:
+    name: Build macOS DMG
+    needs: [verify, prepare-release]
+    # 免费套餐的私有仓库没有 macOS runner（排队/报「不支持配置 macos-14-arm64-us-default」）。
+    # 需要构建 DMG 时，在仓库 Settings → Secrets and variables → Actions 添加变量 ENABLE_MACOS_BUILD=true。
+    if: vars.ENABLE_MACOS_BUILD == 'true'
+    runs-on: macos-14
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build macOS DMG
+        run: pnpm build && npx electron-builder --mac dmg --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Upload dmg to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p 'require("./package.json").version')
+          gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" --clobber release/*.dmg
+
+  build-android:
+    name: Build Android APK
+    needs: [verify, prepare-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: pnpm install --frozen-lockfile
+      - name: Configure Android signing
+        run: |
+          if [ -n "${NEXUS_KEYSTORE_PASSWORD}" ]; then
+            cat > android/keystore.properties <<EOF
+          storePassword=${NEXUS_KEYSTORE_PASSWORD}
+          keyPassword=${NEXUS_KEY_PASSWORD:-$NEXUS_KEYSTORE_PASSWORD}
+          keyAlias=${NEXUS_KEY_ALIAS:-nexus}
+          EOF
+          fi
+        env:
+          NEXUS_KEYSTORE_PASSWORD: ${{ secrets.NEXUS_KEYSTORE_PASSWORD }}
+          NEXUS_KEY_PASSWORD: ${{ secrets.NEXUS_KEY_PASSWORD }}
+          NEXUS_KEY_ALIAS: ${{ secrets.NEXUS_KEY_ALIAS }}
+      - name: Build Android APK
+        run: |
+          pnpm build
+          npx cap sync android
+          cd android
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+          # 依赖仓库偶发抖动（Could not find / Could not resolve）时自动重试一次，避免整条发布流水线失败
+          ./gradlew assembleRelease --stacktrace || (echo "首次 Gradle 构建失败，重试一次..." && ./gradlew assembleRelease --stacktrace)
+      - name: Collect APK
+        run: |
+          VERSION=$(node -p 'require("./package.json").version')
+          mkdir -p apks
+          cp "android/app/build/outputs/apk/release/NexusPlayer-${VERSION}.apk" "apks/NexusPlayer-${VERSION}.apk"
+          ls -lh apks
+      - name: Upload apk to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p 'require("./package.json").version')
+          gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" --clobber apks/*.apk
+
+  # 三端安装包就绪后发布 Release（草稿 → 正式，写入完整更新说明）
+  # macOS 未启用时（job skipped）照常发布 Windows + Android 安装包
+  finalize-release:
+    name: Publish release
+    needs: [build-windows, build-macos, build-android]
+    if: >-
+      always() &&
+      needs.build-windows.result == 'success' &&
+      needs.build-android.result == 'success' &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve version
+        id: pkg
+        run: echo "VERSION=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Write release notes
+        run: |
+          cat > table.md <<'TBL_EOF'
+          | 文件 | 平台 | 说明 |
+          |------|------|------|
+          | `.exe` | Windows | 单文件绿色版，双击即用 |
+          TBL_EOF
+          if [ "${{ needs.build-macos.result }}" = "success" ]; then
+            echo '| `.dmg` | macOS | Mac 安装包，首次打开如遇拦截请右键选择"打开" |' >> table.md
+          else
+            echo '> macOS 安装包本次未构建（仓库未启用 macOS runner，启用方式见 build.yml 注释）' >> table.md
+          fi
+          echo '| `.apk` | Android | 手机/平板安装包（R8 压缩优化） |' >> table.md
+          cat > body.md <<'NOTES_EOF'
+          ## 🚀 v1.0.26 更新内容
+
+          ### 📡 全新直播源与 P2P 播放
+          - 默认直播源切换为 freetv M3U 播放列表，设置中可自定义任意 http(s) M3U 地址，留空保存自动恢复默认
+          - M3U 源支持 tvbus:// P2P 协议频道（翡翠台、民视等港台频道），频道列表带 P2P 徽标
+          - Android 客户端内置 TVBus P2P 引擎：点 P2P 频道在原生全屏播放器播放，按返回键退出
+          - 桌面端提示 P2P 频道需要 Android 客户端播放
+          - 移除 hd.rip 直播链路与全部相关代码
+
+          ### 📺 直播体验
+          - 点击失效频道自动尝试相邻频道（连续 4 个失败才提示），不再停留在「刷新直链」页面
+          - TV 遥控器完整支持设置弹窗（屏幕键盘配置直播源地址）、空源状态与频道导航
+
+          ## 🚀 v1.0.25 更新内容
+
+          ### 🔍 搜索体验升级
+          - 新增搜索历史记录：自动保存最近 20 条，支持单条删除与一键清空
+          - 新增动态搜索提示：实时匹配片库标题/历史/热门词，高亮命中文字并附带类型角标
+          - 支持键盘上下键选择、回车搜索、Esc 关闭提示面板
+
+          ### 📡 弱网搜索优化
+          - 修复弱网/断网时搜索很快返回「未找到资源」的问题
+          - 单源独立超时 + 失败自动重试 + 先到先展示的渐进结果
+          - 全部源失败时回退本地搜索缓存，并提供停止等待与重新搜索按钮
+          - 首页最近更新增加超时控制与缓存回退
+
+          ## 🚀 v1.0.24 更新内容
+
+          ### ▶️ 缓存播放修复
+          - 从缓存列表点播放时，严格播放所点击的剧集，不再被观看历史覆盖
+          - 缓存起播不继承历史进度，后台线路补全也不会改回历史剧集
+
+          ## 🚀 v1.0.23 更新内容
+
+          ### 📥 缓存队列修复
+          - 修复一次缓存多集时，第 2 集起全部被误判「下载失败」
+          - 看门狗只检查真正在下载的任务，排队任务保持「等待中」
+          - 前一集暂停/完成后自动启动下一集；安卓原生模式同步修复
+
+          ## 🚀 v1.0.22 更新内容
+
+          ### 🐞 界面修复
+          - 缓存管理详情头部不再被剧集列表遮挡，副标题正常换行，删除按钮完整可点
+          - 触摸/鼠标操作时隐藏遥控焦点框，修复「播第 1 集第 2 集也变黄」的误高亮
+
+          ## 🚀 v1.0.21 更新内容
+
+          ### 📊 缓存进度可视化
+          - 缓存管理顶部显示「缓存中集数 + 平均进度」
+          - 影片分组显示百分比，单集显示百分比/分片数/实时体积
+          - 选集缓存抽屉中下载中的集数增加底部细进度条
+
+          ## 🚀 v1.0.20 更新内容
+
+          ### 📥 缓存持久化修复
+          - 修复退出 App 再进入后已缓存列表消失、缓存视频无法回放（原生注册表未从磁盘加载）
+          - 修复缓存体积显示 0 MB（HLS 下载未累计字节数；旧缓存自动补齐）
+
+          ## 🚀 v1.0.19 更新内容
+
+          ### 📥 缓存下载修复
+          - 修复安卓 APK 点下载立刻变「已暂停」（原生服务把刚入队任务误判为中断）
+          - 修复「继续下载」无效（复用已中止的请求控制器导致进度永远 0）
+          - 下载 10 秒无字节自动报错并提示原因，不再静默停留
+          - 暂停支持作用于「等待中」任务
+
+          ## 🚀 v1.0.18 更新内容
+
+          ### 📱 手机端直播修复
+          - 「📋 频道列表」按钮点击无效导致换不了台的回归修复
+          - 移除画面滑动换台手势与「上一台/下一台」轻提示（换台统一走频道列表）
+
+          ## 🚀 v1.0.17 更新内容
+
+          ### 📱 手机端修复
+          - 手机竖屏直播「返回点播」点不到（顶栏溢出遮挡）：窄屏隐藏 LIVE/编码徽标、按钮进一步紧凑化
+          - 缓存任务刷新/重开页面后自动续传（不再变成「已暂停」），安卓后台下载不受影响
+
+          ## 🚀 v1.0.16 更新内容
+
+          ### ⬇️ 视频下载缓存（离线可播）
+          - 播放页「⬇️ 缓存」勾选集数下载（默认选当前集、全选、多线路切换），share 网页页自动标「不支持」
+          - 安卓原生前台服务：退出页面/锁屏下载不中断，状态栏进度通知、断点续传
+          - 已缓存剧集本地回放，断网正常看；桌面/网页 IndexedDB 缓存边下边看
+          - 首页「🗂 缓存」入口：影片分组 → 集数详情 → 点集播放；影片级/全局批量暂停继续删除
+          - 跨线路兜底：全部线路不可播（含断网）自动切已缓存同集续播
+
+          ### 📱 手机端修复
+          - 手机竖屏直播黑屏（有声没影）修复：页面高度回退兼容旧 WebView
+          - 手机竖屏直播顶栏样式错乱修复：按钮紧凑化、允许换行
+          - 直播页底部移除「上一台/下一台」按钮（遥控上下台保留）
+
+          ## 🚀 v1.0.15 更新内容
+
+          ### 🖥️ 全新播放架构
+          - 点播独立播放页：返回首页精准恢复滚动位置；手机吸顶播放器 + 横向选集 + 全部选集抽屉 + 相关推荐，桌面沉浸舞台 + 同类热播推荐
+          - 沉浸式电视直播页：全视口舞台 + 悬浮精简控制条 + 半透明左侧双栏选台抽屉（分类/搜索/频道/常看收藏）+ 手机滑屏切台
+
+          ### 🎮 遥控器完整可达
+          - 直播页按 OK / 菜单键呼出频道选择，焦点自动落在正在播放的频道，按 OK 即刻换台
+          - 任意方向键呼出已淡出的控制条；播放器自带按钮（暂停/音量/设置/画中画/全屏）全部可遥控
+          - 「同行优先」空间导航：同一行按钮不再被斜上方按钮截胡，实测 14 个可见按钮全部可达
+          - 修复底部操作按钮被播放器控制条遮挡
+
+          ## 🚀 v1.0.14 更新内容
+
+          ### 🎮 直播上下台光标跟随
+          - 遥控 `CHANNEL_UP/DOWN` 换台后，左侧频道列表的焦点光标同步移动到新频道并自动滚动到可见位置
+          - 数字选台、快捷换台、全屏选台抽屉同样跟随，不再出现「已经换台但光标还停在旧频道」
+
+          ## 🚀 v1.0.13 更新内容
+
+          ### 📺 直播遮罩反复弹出修复
+          - 播放中不再弹出「网络响应较慢 / 正在重连」遮罩：看门狗触发时先确认画面/声音是否真的在播，在播即静默复位
+          - 修复无限重连循环：刷新直链不再强制重挂载播放器（旧逻辑会把重连计数重置为 0，永远循环在 1/2）
+          - 重连节奏 12s → 16s → 16s 逐级放宽，两次自动刷新后正常停止并提示，不再无限循环
+          - 播放中的瞬时 HLS 致命错误一律静默恢复，不打断观看；自动重连与手动刷新间加 3 秒冷却
+
+          ## 🚀 v1.0.12 更新内容
+
+          ### ⚡ 秒级自动换源
+          - 坏线路（播放列表 404 / 连接失败）约 1-2 秒即切备用线路（原 21 秒），等待期间显示具体原因
+          - 域名挂起等慢故障由两阶段看门狗兜底：播放列表 9 秒超时切线，出流后再给 12 秒弱网缓冲
+          - 多源补全每个采集源独立超时（7s / 强制补全 4.5s），慢源不再拖死切源
+          - 消除「刚切到可用线路又被切走」：迟到失败通知自动忽略 + 播放代次防并发
+          - 全部线路试完后，错误遮罩上的「切换备用线路」可重新完整走一遍故障转移
+          - 历史续播按播放地址反查线路（补全多源重排后不再错位）；换线从当前秒数继续播放
+
+          ### 🎮 遥控器与三端交互
+          - 桌面浏览器按字母键不再误触遥控动作（b/r/u 与 Android 键码冲突）
+          - OK / 返回 / 菜单 / 播放暂停 / 换台忽略长按连发，方向键保留连发快速翻页
+          - 播放出错遮罩出现时，遥控 OK 直接触发切源 / 刷新直链
+          - 直播「⭐ 常看」收藏分类：独立存储，不写入观看历史
+          - 点播首页新增分类胶囊栏，TV 焦点可上下进入
+
+          ### 🧹 体验与清理
+          - 简介自动解码 `&nbsp;` 等 HTML 实体并去标签
+          - 首页瀑布流翻页按归一化标题去重，不再出现重复海报
+          - 移除无运行时作用的 `parserUrl` 解析接口配置与一批死代码/无用文件
+          - Android 原生全屏（WebChromeClient 自定义视图），WebView 内视频全屏不再静默失败
+          - Android 版本号 12 / 1.0.12
+
+          ## 🚀 v1.0.10 更新内容
+
+          ### 🎨 手机端顶部栏重设计
+          - 第一行：🎬 Nexus Player 产品名 + vX.Y.Z 版本徽标，右侧 ⚙️❤️🕒✨ 改为紧凑圆形图标按钮，角标钉在右上角
+          - 第二行：「影视点播 / 电视直播」等宽分段按钮独占一行，彻底解决文字折行、按钮一大一小的问题
+          - 点播模式第三行为整行搜索框；<350px 超窄屏品牌只留图标 + 版本号；桌面端与 TV 端头部不变
+
+          ### 📺 直播页底部「频道速选」
+          - 播放器下方新增当前分类频道快捷网格：手机 2 列 × 6 个，平板 3-4 列，正在播放的频道固定第一并带“播放中”标记
+          - 点一下直接换台，「全部频道 ›」仍打开原有底部选台抽屉
+          - 卡片自动填满窗口剩余高度（行高自适应、最高 560px），竖屏手机与平板自由窗口底部不再留大片空白
+          - 桌面端与 TV 端不显示，遥控焦点逻辑不受影响
+
+          ## 🚀 v1.0.9 更新内容
+
+          ### 🖥️ 窗口内直播黑屏修复（1.0.7 回归）
+          - 修复华为平板等 Android WebView 上「窗口内直播只有声音、画面全黑，进入全屏才正常」的问题
+          - 原因：1.0.7 将直播播放框改为 `height:auto + aspect-ratio`，部分 WebView 不把推导高度当作百分比基准，播放器容器高度算成 0
+          - 直播播放框恢复确定高度（`56.25vw`，16:9 + `min-height`/`max-height` 约束），播放器容器绝对定位铺满，不再依赖百分比高度链
+          - 桌面端（>900px）、TV 全屏、点播播放区与遥控焦点逻辑均不受影响
+
+          ## 🚀 v1.0.8 更新内容
+
+          ### 🩺 APK 直播“只有声音没有画面”修复
+          - 自动读取 HLS manifest 的真实视频编码，并结合 `MediaSource.isTypeSupported` 判断设备解码能力
+          - HEVC/H.265 频道无法解码时立即提示具体编码串，并提供「🔀 切换到 H.264 频道」与「保留声音，继续收听」
+          - 6 秒兜底检测：即使编码标记不准，只要仍无视频画面也会触发提示，且不会被分片加载事件覆盖
+
+          ### 🏷️ 版本徽标
+          - 顶部 “Nexus Player” 旁常驻显示当前版本号（如 `v1.0.8`），手机端隐藏品牌文字时仍保留
+
+          ### 🎨 频道编码提示
+          - 频道列表与播放工具条中的 H.265 标记改为醒目的红色，选台前即可避开不支持的编码
+
+          ### 📱 1.0.7 延续：全屏沉浸与平板布局
+          - 全屏播放隐藏 Android 状态栏与底部导航手势条，退出全屏自动恢复；全屏切台不会误恢复
+          - 竖屏平板（≤900px）直播单列铺满，播放器 16:9 自适应，消除右侧空白
+          - 顶部栏对齐：直播模式去掉空搜索行、搜索框铺满整行、平板显示品牌名、按钮垂直居中
+          - 底部选台抽屉断点扩展至 900px，竖屏平板免下滑换台
+
+          ### 📺 TV 遥控全链路（1.0.6 延续）
+          - Android TV 启动默认进入电视直播，手机/桌面仍沿用上次模式
+          - 点播播放器 `↑` 直达顶部栏、`↓`/`OK` 进入选集；顶部栏 `↓` 回到播放器或海报网格
+          - 直播全屏 `↑/↓` 换台、`←/→` 切分类、`OK` 呼出频道列表、返回键退全屏/开主菜单
+          - 弹窗（追番/历史/设置/投屏）焦点循环 + `OK` 确认 + 返回关闭，按键不再穿透；焦点高亮改用 `:focus` 兼容老旧电视 WebView
+
+          ### 📱 移动端选台体验
+          - 播放器工具条新增「📺 选台」按钮，底部抽屉选台：分类横滑、频道列表内滚、点台即播即收
+          - 小屏换台不再需要下滑到播放器下方；TV 浮层（换台 OSD/快捷条/主菜单）窄屏自动紧凑化
+
+          ### 🧱 工程质量
+          - TV/手机响应式布局优化（顶部栏换行、头部三行网格）
+          - 顶部导航不再吸顶，Electron 标题栏保持 sticky
+          - CI 重构：三端安装包直传 GitHub Release，弃用 Actions artifact 存储
+          - Android 版本号 6 / 1.0.6
+
+          ### ⚡ 播放稳定性（1.0.5 延续）
+          - 点播流并入本地代理 + keep-alive 连接池，弱网起播更快
+          - ABR 自动码率、HLS 指数退避重试、卡顿看门狗
+          - 一次性 token + SSRF 防护，移除全局 `disable-web-security`
+          NOTES_EOF
+          cat table.md body.md > notes.md
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit "v${{ steps.pkg.outputs.VERSION }}" \
+            -R "$GITHUB_REPOSITORY" \
+            --draft=false \
+            --title "Nexus Player v${{ steps.pkg.outputs.VERSION }}" \
+            --notes-file notes.md
