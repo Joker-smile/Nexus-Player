@@ -8,7 +8,7 @@
         </button>
         <div class="playing-info">
           <span class="playing-dot"></span>
-          <span class="playing-title" :title="title">{{ title }}</span>
+          <span class="playing-title selectable" :title="title">{{ title }}</span>
           <span class="playing-ep" v-if="epName">· {{ epName }}</span>
           <span class="source-badge" v-if="sourceName" :title="sourceName">{{ sourceName }}</span>
           <span class="quality-badge" :class="qualityClass">
@@ -33,7 +33,7 @@
       <div v-if="errorMessage" class="player-error-mask">
         <div class="error-box glass-panel">
           <div class="error-icon">⚠️</div>
-          <p class="error-msg">{{ errorMessage }}</p>
+          <p class="error-msg selectable">{{ errorMessage }}</p>
           <button
             v-if="isLive && codecBlocked"
             class="retry-btn codec-switch-btn"

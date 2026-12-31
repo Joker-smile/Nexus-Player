@@ -13,6 +13,56 @@
   --shadow-main: 0 10px 30px -5px rgba(0, 0, 0, 0.55);
   --font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   color-scheme: dark;
+
+  /* ============ 品牌金色阶（实底 / 常态 / 高亮） ============ */
+  --accent-strong: #c8933c;
+  --accent-base: #d6a54c;
+  --accent-soft: #e0bc7a;
+
+  /* ============ 文本色阶 ============ */
+  --text-inverse: #ffffff;   /* 纯白 */
+  --text-bright: #eef0f4;    /* 高亮文字（品牌标题等） */
+  --text-on-accent: #141414; /* 金色底上的深色文字 */
+  --text-faint: #6e747c;     /* 弱化文字 */
+  --gray-soft: #eceef2;
+  --gray-hi: #e6e9f0;
+  --gray-text: #d6dae2;
+  --gray-mid: #cfd4dc;
+  --gray-lo: #c3c8d0;
+  --gray-dim: #a8aeb8;
+  --gray-faint: #9aa0a8;
+
+  /* ============ 状态色 ============ */
+  --danger: #ef4444;
+  --danger-soft: #fca5a5;
+  --success: #10b981;
+  --hevc: #8a4726; /* H.265 频道警示棕 */
+  --black: #000000;
+
+  /* ============ RGB 通道：与 rgba() 组合任意透明度，换肤只改这里 ============ */
+  --white-rgb: 255, 255, 255;
+  --black-rgb: 0, 0, 0;
+  --gold-rgb: 200, 147, 60;    /* 品牌金 */
+  --surface-rgb: 20, 20, 20;   /* 标题栏 / 深色面板底 */
+  --panel-rgb: 26, 27, 29;     /* 弹窗面板底 */
+  --success-rgb: 34, 197, 94;  /* 缓存 / 成功绿 */
+  --danger-rgb: 239, 68, 68;   /* 错误红 */
+  --warning-rgb: 234, 179, 8;  /* 警告黄 */
+
+  /* ============ z-index 分层（自底向上，跨组件全局层） ============
+     组件内部的微观层级（如播放器内 10~99、Hero 内 2~3）保留局部数值 */
+  --z-content: 10;          /* 基础内容层 */
+  --z-navbar: 100;          /* 顶部导航栏 */
+  --z-dropdown: 300;        /* 搜索联想下拉 */
+  --z-overlay: 1300;        /* 页面内弹窗遮罩 */
+  --z-modal-drawer: 9990;   /* 追番 / 历史抽屉 */
+  --z-sticky-player: 9998;  /* 播放页吸顶头 */
+  --z-titlebar: 9999;       /* 标题栏 / 页头 */
+  --z-drawer: 10000;        /* 底部抽屉 */
+  --z-drawer-top: 10001;    /* 抽屉内吸顶元素 */
+  --z-toast: 99999;         /* 全局 Toast */
+  --z-modal: 100000;        /* 设置等全屏弹窗 */
+  --z-modal-top: 999999;    /* 投屏弹窗 */
 }
 
 * {
@@ -90,4 +140,27 @@ button:active:not(:disabled) {
   outline: 2.5px solid #c8933c !important;
   outline-offset: 2px;
   box-shadow: 0 0 18px rgba(200, 147, 60, 0.58) !important;
+}
+
+/* 键盘操作焦点可见（桌面端 Tab 导航与 TV 高亮同源金色） */
+:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+/* 系统「减少动态效果」偏好：全局压制动效，尊重无障碍设置 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* 允许复制文本的工具类（全局默认禁选，文案区域按需放开） */
+.selectable {
+  user-select: text !important;
+  -webkit-user-select: text !important;
 }

@@ -101,7 +101,7 @@
           </p>
 
           <div class="desc-box" v-if="video.desc">
-            <p class="desc" :class="{ 'is-expanded': isDescExpanded }" :title="video.desc">{{ video.desc }}</p>
+            <p class="desc selectable" :class="{ 'is-expanded': isDescExpanded }" :title="video.desc">{{ video.desc }}</p>
             <button
               v-if="video.desc.length > 48"
               class="desc-toggle-btn"
@@ -1364,7 +1364,7 @@ watch(() => props.videoUrl, () => {
 .vod-ep-sheet-mask {
   position: fixed;
   inset: 0;
-  z-index: 9998;
+  z-index: var(--z-sticky-player);
   background: rgba(0, 0, 0, 0.68);
   backdrop-filter: blur(4px);
   display: flex;
@@ -1895,7 +1895,7 @@ watch(() => props.videoUrl, () => {
 .cache-sheet-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1300;
+  z-index: var(--z-overlay);
   background: rgba(10, 10, 12, 0.72);
   backdrop-filter: blur(8px);
   display: flex;

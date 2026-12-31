@@ -227,7 +227,7 @@ const getProgressPercent = (item: WatchHistoryItem): number => {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  z-index: 9990;
+  z-index: var(--z-modal-drawer);
   background: rgba(0, 0, 0, 0.75);
   backdrop-filter: blur(10px);
   display: flex;

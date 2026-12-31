@@ -372,7 +372,7 @@ const onPlay = (m: CachedEpisodeMeta) => {
   height: 100%;
   background: rgba(10, 10, 12, 0.72);
   backdrop-filter: blur(8px);
-  z-index: 1300;
+  z-index: var(--z-overlay);
   display: flex;
   align-items: center;
   justify-content: center;

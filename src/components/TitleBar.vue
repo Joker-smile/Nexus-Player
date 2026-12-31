@@ -108,7 +108,7 @@ const toggleAlwaysOnTop = async () => {
   align-items: center;
   justify-content: space-between;
   user-select: none;
-  z-index: 9999;
+  z-index: var(--z-titlebar);
 }
 
 .drag-region {

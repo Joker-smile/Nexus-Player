@@ -2,7 +2,7 @@
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: #141414;
+  background: var(--text-on-accent);
 }
 
 .app-header {
@@ -20,7 +20,7 @@
   flex-wrap: nowrap;
   /* 不再悬浮：导航栏随页面滚动，下滑时自然移出视口（与 v.qq.com 一致） */
   position: relative;
-  z-index: 100;
+  z-index: var(--z-navbar);
   border-radius: 0 0 var(--radius-md) var(--radius-md);
   margin-bottom: 20px;
 }
@@ -68,16 +68,16 @@
   line-height: 1;
   letter-spacing: 0.2px;
   white-space: nowrap;
-  color: #d6a54c;
-  background: rgba(200, 147, 60, 0.12);
-  border: 1px solid rgba(200, 147, 60, 0.35);
+  color: var(--accent-base);
+  background: rgba(var(--gold-rgb), 0.12);
+  border: 1px solid rgba(var(--gold-rgb), 0.35);
 }
 
 .search-box {
   display: flex;
   align-items: center;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(var(--white-rgb), 0.08);
+  border: 1px solid rgba(var(--white-rgb), 0.1);
   border-radius: 20px;
   padding: 4px 6px 4px 16px;
   flex: 1;
@@ -89,9 +89,9 @@
 }
 
 .search-box:focus-within {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(var(--white-rgb), 0.09);
   border-color: var(--accent-primary);
-  box-shadow: 0 0 0 3px rgba(200, 147, 60, 0.12);
+  box-shadow: 0 0 0 3px rgba(var(--gold-rgb), 0.12);
 }
 
 .search-icon {
@@ -122,7 +122,7 @@
   height: 28px;
   padding: 0 14px;
   background: var(--accent-gradient);
-  color: #141414;
+  color: var(--text-on-accent);
   font-weight: 600;
   font-size: 12px;
   border-radius: 14px;
@@ -151,11 +151,11 @@
   max-height: min(460px, 68vh);
   overflow-y: auto;
   background: rgba(26, 26, 28, 0.98);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(var(--white-rgb), 0.1);
   border-radius: 12px;
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 18px 40px rgba(var(--black-rgb), 0.55);
   padding: 6px;
-  z-index: 300;
+  z-index: var(--z-dropdown);
   cursor: default;
 }
 
@@ -179,7 +179,7 @@
 
 .suggest-clear-btn:hover {
   color: var(--accent-primary);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--white-rgb), 0.06);
 }
 
 .suggest-row {
@@ -199,11 +199,11 @@
 
 .suggest-row:hover,
 .suggest-row.active {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--white-rgb), 0.08);
 }
 
 .suggest-row.is-search-action {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid rgba(var(--white-rgb), 0.06);
   border-radius: 0 0 8px 8px;
   margin-top: 4px;
   color: #d9b979;
@@ -228,7 +228,7 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  border: 1.5px solid rgba(var(--white-rgb), 0.18);
   border-top-color: var(--accent-primary);
   animation: suggest-spin 0.7s linear infinite;
 }
@@ -292,7 +292,7 @@
 .suggest-delete-btn:hover {
   opacity: 1;
   color: #ff7b7b;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--white-rgb), 0.08);
 }
 
 @media (max-width: 600px) {
@@ -318,7 +318,7 @@
 }
 
 .header-actions .icon-btn {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--white-rgb), 0.06);
   color: var(--text-main);
   padding: 6px 14px;
   border-radius: 18px;
@@ -334,13 +334,13 @@
 }
 
 .header-actions .icon-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(var(--white-rgb), 0.14);
 }
 
 .nav-badge {
   font-size: 10px;
   background: var(--accent-primary);
-  color: #fff;
+  color: var(--text-inverse);
   padding: 1px 6px;
   border-radius: 10px;
   font-weight: 700;
@@ -349,12 +349,12 @@
 /* 首页「缓存」入口：绿色徽标与缓存状态语义一致 */
 .cache-entry-btn.cache-badge,
 .cache-badge.nav-badge {
-  background: rgba(34, 197, 94, 0.9);
+  background: rgba(var(--success-rgb), 0.9);
   color: #06280f;
 }
 
 .cache-entry-btn:hover {
-  border-color: rgba(34, 197, 94, 0.45);
+  border-color: rgba(var(--success-rgb), 0.45);
 }
 
 .meta-header {
@@ -375,8 +375,8 @@
 }
 
 .fav-toggle-btn {
-  background: rgba(255, 255, 255, 0.08);
-  color: #eef0f4;
+  background: rgba(var(--white-rgb), 0.08);
+  color: var(--text-bright);
   font-size: 13px;
   font-weight: 600;
   padding: 6px 16px;
@@ -395,15 +395,15 @@
 
 .fav-toggle-btn:hover {
   background: rgba(138, 71, 38, 0.25);
-  color: #d6a54c;
-  border-color: rgba(200, 147, 60, 0.5);
+  color: var(--accent-base);
+  border-color: rgba(var(--gold-rgb), 0.5);
 }
 
 .fav-toggle-btn.active {
-  background: #c8933c;
-  color: #141414;
+  background: var(--accent-strong);
+  color: var(--text-on-accent);
   border-color: transparent;
-  box-shadow: 0 4px 12px rgba(200, 147, 60, 0.22);
+  box-shadow: 0 4px 12px rgba(var(--gold-rgb), 0.22);
 }
 
 .meta-header-actions {
@@ -422,9 +422,9 @@
   border-radius: 14px;
   font-size: 11px;
   font-weight: 600;
-  color: #e0bc7a;
-  background: rgba(200, 147, 60, 0.16);
-  border: 1px solid rgba(200, 147, 60, 0.4);
+  color: var(--accent-soft);
+  background: rgba(var(--gold-rgb), 0.16);
+  border: 1px solid rgba(var(--gold-rgb), 0.4);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -474,8 +474,8 @@
 }
 
 .video-meta {
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(var(--white-rgb), 0.035);
+  border: 1px solid rgba(var(--white-rgb), 0.06);
   padding: 14px 16px;
   border-radius: 12px;
   flex-shrink: 0;
@@ -511,7 +511,7 @@
   gap: 4px;
   font-size: 11.5px;
   font-weight: 600;
-  color: #e0bc7a;
+  color: var(--accent-soft);
   background: rgba(214, 165, 76, 0.14);
   padding: 2px 9px;
   border-radius: 999px;
@@ -532,7 +532,7 @@
 
 .tag {
   font-size: 11px;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(var(--white-rgb), 0.07);
   color: var(--text-muted);
   padding: 2px 8px;
   border-radius: 5px;
@@ -566,8 +566,8 @@
 }
 
 .line-tabs button {
-  background: rgba(255, 255, 255, 0.05);
-  color: #cfd4dc;
+  background: rgba(var(--white-rgb), 0.05);
+  color: var(--gray-mid);
   font-size: 12px;
   padding: 6px 12px;
   border-radius: 8px;
@@ -577,13 +577,13 @@
 }
 
 .line-tabs button:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  background: rgba(var(--white-rgb), 0.1);
+  color: var(--text-inverse);
 }
 
 .line-tabs button.active {
   background: var(--accent-gradient);
-  color: #141414;
+  color: var(--text-on-accent);
   border-color: transparent;
   font-weight: 700;
 }
@@ -592,8 +592,8 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(var(--white-rgb), 0.025);
+  border: 1px solid rgba(var(--white-rgb), 0.06);
   padding: 12px;
   border-radius: var(--radius-sm);
   overflow: hidden;
@@ -627,7 +627,7 @@
 }
 
 .ep-group-tabs button {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--white-rgb), 0.05);
   color: var(--text-muted);
   font-size: 11px;
   height: 28px;
@@ -642,9 +642,9 @@
 }
 
 .ep-group-tabs button.active {
-  background: rgba(200, 147, 60, 0.3);
-  color: #e0bc7a;
-  border: 1px solid rgba(200, 147, 60, 0.5);
+  background: rgba(var(--gold-rgb), 0.3);
+  color: var(--accent-soft);
+  border: 1px solid rgba(var(--gold-rgb), 0.5);
 }
 
 .episodes-grid {
@@ -664,7 +664,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--white-rgb), 0.05);
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1;
@@ -679,13 +679,13 @@
 }
 
 .episodes-grid button:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--white-rgb), 0.1);
   color: var(--text-main);
 }
 
 .episodes-grid button.active {
   background: var(--accent-gradient);
-  color: #141414;
+  color: var(--text-on-accent);
   font-weight: 600;
   border-color: transparent;
 }
@@ -737,14 +737,14 @@
   border-radius: 10px;
   overflow: hidden;
   background: #1b1c20;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(var(--white-rgb), 0.06);
+  box-shadow: 0 3px 12px rgba(var(--black-rgb), 0.32);
   transition: box-shadow 0.25s ease, border-color 0.25s ease;
 }
 
 .video-card:hover .cover-wrapper {
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
-  border-color: rgba(200, 147, 60, 0.45);
+  box-shadow: 0 10px 24px rgba(var(--black-rgb), 0.5);
+  border-color: rgba(var(--gold-rgb), 0.45);
 }
 
 .cover-wrapper img {
@@ -761,14 +761,14 @@
 .cover-vignette {
   position: absolute;
   inset: 0;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.24) 26%, transparent 52%);
+  background: linear-gradient(to top, rgba(var(--black-rgb), 0.82) 0%, rgba(var(--black-rgb), 0.24) 26%, transparent 52%);
   pointer-events: none;
 }
 
 .cover-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.3);
+  background: rgba(var(--black-rgb), 0.3);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -784,14 +784,14 @@
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: rgba(200, 147, 60, 0.92);
-  color: #141414;
+  background: rgba(var(--gold-rgb), 0.92);
+  color: var(--text-on-accent);
   font-size: 16px;
   padding-left: 3px;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 8px 20px rgba(var(--black-rgb), 0.55);
   transform: scale(0.88);
   transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -812,8 +812,8 @@
   font-size: 11px;
   font-weight: 500;
   line-height: 1.25;
-  color: rgba(255, 255, 255, 0.94);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
+  color: rgba(var(--white-rgb), 0.94);
+  text-shadow: 0 1px 4px rgba(var(--black-rgb), 0.92);
   background: transparent;
   padding: 0;
   border: none;
@@ -831,7 +831,7 @@
   font-size: 13px;
   font-weight: 500;
   line-height: 1.35;
-  color: #eceef2;
+  color: var(--gray-soft);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -883,8 +883,8 @@
 
 .ring-inner {
   inset: 10px;
-  border-bottom-color: #8a4726;
-  border-left-color: #8a4726;
+  border-bottom-color: var(--hevc);
+  border-left-color: var(--hevc);
   animation: spin-reverse 0.9s cubic-bezier(0.5, 0, 0.5, 1) infinite;
 }
 
@@ -933,7 +933,7 @@
 .skeleton-cover {
   aspect-ratio: 3 / 4;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--white-rgb), 0.05);
 }
 
 .skeleton-info {
@@ -945,7 +945,7 @@
 
 .skeleton-line {
   height: 13px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--white-rgb), 0.05);
   border-radius: 4px;
 }
 
@@ -964,9 +964,9 @@
   transform: translateX(-100%);
   background: linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0) 0,
-    rgba(255, 255, 255, 0.06) 50%,
-    rgba(255, 255, 255, 0) 100%
+    rgba(var(--white-rgb), 0) 0,
+    rgba(var(--white-rgb), 0.06) 50%,
+    rgba(var(--white-rgb), 0) 100%
   );
   animation: shimmer 1.8s infinite;
   content: '';
@@ -1028,15 +1028,15 @@
   flex-shrink: 0;
   padding: 6px 12px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--white-rgb), 0.1);
   color: inherit;
   font-size: 12px;
   font-weight: 600;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(var(--white-rgb), 0.14);
 }
 
 .search-retry-btn:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(var(--white-rgb), 0.18);
 }
 
 .empty-retry-btn {
@@ -1044,7 +1044,7 @@
   padding: 9px 20px;
   border-radius: 999px;
   background: var(--accent-gradient);
-  color: #141414;
+  color: var(--text-on-accent);
   font-size: 13px;
   font-weight: 700;
 }
@@ -1287,7 +1287,7 @@
     gap: 5px;
     padding: 3px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
+    background: rgba(var(--white-rgb), 0.06);
   }
 
   .nav-tab-btn {
@@ -1334,7 +1334,7 @@
     justify-content: center;
     font-size: 14px;
     line-height: 1;
-    background: rgba(255, 255, 255, 0.07);
+    background: rgba(var(--white-rgb), 0.07);
   }
 
   .header-actions .icon-btn .btn-label {
@@ -1391,7 +1391,7 @@
     font-size: 12.5px;
     font-weight: 500;
     line-height: 1.32;
-    color: #eceef2;
+    color: var(--gray-soft);
   }
 
   .card-meta {
@@ -1514,10 +1514,10 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  background: rgba(20, 20, 20, 0.6);
+  background: rgba(var(--surface-rgb), 0.6);
   padding: 4px;
   border-radius: 20px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(var(--white-rgb), 0.08);
   flex-shrink: 0;
 }
 
@@ -1529,7 +1529,7 @@
   border-radius: 16px;
   font-size: 13px;
   font-weight: 600;
-  color: #9aa0a8;
+  color: var(--gray-faint);
   background: transparent;
   border: none;
   cursor: pointer;
@@ -1537,19 +1537,19 @@
 }
 
 .nav-tab-btn:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-inverse);
+  background: rgba(var(--white-rgb), 0.06);
 }
 
 .nav-tab-btn.active {
-  color: #141414;
-  background: #c8933c;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  color: var(--text-on-accent);
+  background: var(--accent-strong);
+  box-shadow: 0 2px 8px rgba(var(--black-rgb), 0.35);
 }
 
 .live-dot-badge {
-  background: #ef4444;
-  color: #fff;
+  background: var(--danger);
+  color: var(--text-inverse);
   font-size: 9px;
   font-weight: 800;
   padding: 1px 5px;
@@ -1575,8 +1575,8 @@
   height: 100vh;
   margin: 0;
   padding: 0;
-  z-index: 9999;
-  background: #000;
+  z-index: var(--z-titlebar);
+  background: var(--black);
   overflow: hidden;
 }
 
@@ -1596,18 +1596,18 @@
   height: calc(100vh - 110px);
   position: sticky;
   top: 80px;
-  background: rgba(26, 27, 29, 0.75);
+  background: rgba(var(--panel-rgb), 0.75);
   backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(var(--white-rgb), 0.08);
 }
 
 .iptv-sidebar-header {
   padding: 14px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(var(--white-rgb), 0.08);
   display: flex;
   flex-direction: column;
   gap: 12px;
-  background: rgba(20, 20, 20, 0.6);
+  background: rgba(var(--surface-rgb), 0.6);
 }
 
 .iptv-title-row {
@@ -1629,12 +1629,12 @@
 .iptv-title-text {
   font-size: 16px;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text-inverse);
 }
 
 .iptv-total-badge {
   font-size: 11px;
-  color: #10b981;
+  color: var(--success);
   background: rgba(16, 185, 129, 0.15);
   border: 1px solid rgba(16, 185, 129, 0.3);
   padding: 2px 8px;
@@ -1653,9 +1653,9 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #eef0f4;
+  background: rgba(var(--white-rgb), 0.08);
+  border: 1px solid rgba(var(--white-rgb), 0.12);
+  color: var(--text-bright);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1666,8 +1666,8 @@
 }
 
 .iptv-refresh-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(var(--white-rgb), 0.14);
+  border-color: rgba(var(--white-rgb), 0.24);
 }
 
 .iptv-refresh-btn:disabled {
@@ -1693,8 +1693,8 @@
 .iptv-search-box {
   display: flex;
   align-items: center;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(var(--black-rgb), 0.3);
+  border: 1px solid rgba(var(--white-rgb), 0.1);
   border-radius: 8px;
   padding: 6px 10px;
   gap: 8px;
@@ -1710,14 +1710,14 @@
   background: transparent;
   border: none;
   outline: none;
-  color: #eef0f4;
+  color: var(--text-bright);
   font-size: 13px;
 }
 
 .iptv-search-clear {
   background: none;
   border: none;
-  color: #9aa0a8;
+  color: var(--gray-faint);
   cursor: pointer;
   font-size: 12px;
   padding: 2px 6px;
@@ -1744,7 +1744,7 @@
 }
 
 .iptv-categories::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(var(--white-rgb), 0.15);
   border-radius: 4px;
 }
 
@@ -1752,9 +1752,9 @@
   padding: 6px 2px;
   border-radius: 6px;
   font-size: 11px;
-  color: #9aa0a8;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--gray-faint);
+  background: rgba(var(--white-rgb), 0.05);
+  border: 1px solid rgba(var(--white-rgb), 0.06);
   cursor: pointer;
   transition: all 0.2s;
   display: flex;
@@ -1765,24 +1765,24 @@
 }
 
 .iptv-cat-pill:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
-  border-color: rgba(200, 147, 60, 0.4);
+  background: rgba(var(--white-rgb), 0.12);
+  color: var(--text-inverse);
+  border-color: rgba(var(--gold-rgb), 0.4);
 }
 
 .iptv-cat-pill.active {
-  background: #c8933c;
-  color: #141414;
-  border-color: rgba(200, 147, 60, 0.8);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  background: var(--accent-strong);
+  color: var(--text-on-accent);
+  border-color: rgba(var(--gold-rgb), 0.8);
+  box-shadow: 0 2px 8px rgba(var(--black-rgb), 0.3);
   font-weight: 600;
 }
 
 .iptv-switching-tag {
   font-size: 10px;
-  color: #c8933c;
-  background: rgba(200, 147, 60, 0.15);
-  border: 1px solid rgba(200, 147, 60, 0.3);
+  color: var(--accent-strong);
+  background: rgba(var(--gold-rgb), 0.15);
+  border: 1px solid rgba(var(--gold-rgb), 0.3);
   padding: 1px 5px;
   border-radius: 4px;
   margin-left: 6px;
@@ -1790,8 +1790,8 @@
 }
 
 .iptv-channel-item.is-switching {
-  border-color: rgba(200, 147, 60, 0.5);
-  background: rgba(200, 147, 60, 0.1);
+  border-color: rgba(var(--gold-rgb), 0.5);
+  background: rgba(var(--gold-rgb), 0.1);
 }
 
 /* 频道垂直滚动列表 */
@@ -1812,15 +1812,15 @@
   justify-content: center;
   gap: 10px;
   padding: 40px 16px;
-  color: #9aa0a8;
+  color: var(--gray-faint);
   font-size: 13px;
 }
 
 .cyber-spinner-mini {
   width: 24px;
   height: 24px;
-  border: 2px solid rgba(200, 147, 60, 0.2);
-  border-top-color: #c8933c;
+  border: 2px solid rgba(var(--gold-rgb), 0.2);
+  border-top-color: var(--accent-strong);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -1830,7 +1830,7 @@
   align-items: center;
   padding: 8px 12px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.02);
+  background: rgba(var(--white-rgb), 0.02);
   border: 1px solid transparent;
   cursor: pointer;
   transition: all 0.2s;
@@ -1841,32 +1841,32 @@
 }
 
 .iptv-channel-item:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--white-rgb), 0.06);
+  border-color: rgba(var(--white-rgb), 0.1);
 }
 
 .iptv-channel-item.is-active {
-  background: rgba(200, 147, 60, 0.18);
-  border-color: rgba(200, 147, 60, 0.5);
-  box-shadow: 0 2px 10px rgba(200, 147, 60, 0.15);
+  background: rgba(var(--gold-rgb), 0.18);
+  border-color: rgba(var(--gold-rgb), 0.5);
+  box-shadow: 0 2px 10px rgba(var(--gold-rgb), 0.15);
 }
 
 .iptv-item-index {
   font-size: 12px;
   font-weight: 700;
-  color: #6e747c;
+  color: var(--text-faint);
   min-width: 22px;
 }
 
 .iptv-channel-item.is-active .iptv-item-index {
-  color: #d6a54c;
+  color: var(--accent-base);
 }
 
 .iptv-item-logo {
   width: 38px;
   height: 38px;
   border-radius: 6px;
-  background: rgba(0, 0, 0, 0.3);
+  background: rgba(var(--black-rgb), 0.3);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1896,14 +1896,14 @@
 .iptv-item-name {
   font-size: 13.5px;
   font-weight: 600;
-  color: #e6e9f0;
+  color: var(--gray-hi);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .iptv-channel-item.is-active .iptv-item-name {
-  color: #fff;
+  color: var(--text-inverse);
   font-weight: 700;
 }
 
@@ -1913,11 +1913,11 @@
   gap: 6px;
   min-width: 0;
   font-size: 11px;
-  color: #6e747c;
+  color: var(--text-faint);
 }
 
 .iptv-sub-cat {
-  color: #9aa0a8;
+  color: var(--gray-faint);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -1941,21 +1941,21 @@
   font-size: 10px;
   padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #c3c8d0;
+  background: rgba(var(--white-rgb), 0.08);
+  color: var(--gray-lo);
   font-weight: 600;
 }
 
 /* HEVC/H.265 频道在 Android WebView 上可能无法解码视频，用醒目颜色提前提示 */
 .iptv-codec-badge.is-hevc,
 .iptv-codec-tag.is-hevc {
-  background: rgba(239, 68, 68, 0.16);
-  color: #fca5a5;
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(var(--danger-rgb), 0.16);
+  color: var(--danger-soft);
+  border: 1px solid rgba(var(--danger-rgb), 0.35);
 }
 
 .live-ch-codec.is-hevc {
-  color: #fca5a5;
+  color: var(--danger-soft);
 }
 
 /* 正在播放的动态跳动音频波形动画 */
@@ -1968,7 +1968,7 @@
 
 .iptv-sound-wave span {
   width: 3px;
-  background: #10b981;
+  background: var(--success);
   border-radius: 2px;
   animation: soundWave 0.8s infinite ease-in-out alternate;
 }
@@ -1993,8 +1993,8 @@
 .iptv-player-container {
   width: 100%;
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: #000;
+  border: 1px solid rgba(var(--white-rgb), 0.08);
+  background: var(--black);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2004,7 +2004,7 @@
   width: 100%;
   height: calc(100vh - 240px);
   min-height: 480px;
-  background: #000;
+  background: var(--black);
   position: relative;
   overflow: hidden;
 }
@@ -2022,17 +2022,17 @@
 
 /* TV 遥控器与键盘焦点高亮外发光 */
 .iptv-channel-item.is-tv-focused {
-  outline: 3px solid #c8933c !important;
-  box-shadow: 0 0 18px rgba(200, 147, 60, 0.55);
-  background: rgba(200, 147, 60, 0.16) !important;
+  outline: 3px solid var(--accent-strong) !important;
+  box-shadow: 0 0 18px rgba(var(--gold-rgb), 0.55);
+  background: rgba(var(--gold-rgb), 0.16) !important;
   transform: translateX(4px);
   animation: tvChannelPulse 2s ease-in-out infinite;
 }
 
 .iptv-cat-pill.is-tv-focused {
-  outline: 2px solid #c8933c !important;
-  box-shadow: 0 0 15px rgba(200, 147, 60, 0.5) !important;
-  color: #fff !important;
+  outline: 2px solid var(--accent-strong) !important;
+  box-shadow: 0 0 15px rgba(var(--gold-rgb), 0.5) !important;
+  color: var(--text-inverse) !important;
 }
 
 .video-card.is-tv-focused {
@@ -2042,20 +2042,20 @@
 }
 
 .video-card.is-tv-focused .cover-wrapper {
-  outline: 3px solid #c8933c !important;
-  box-shadow: 0 0 28px rgba(200, 147, 60, 0.72), 0 14px 32px rgba(0, 0, 0, 0.85);
-  border-color: rgba(200, 147, 60, 0.95) !important;
+  outline: 3px solid var(--accent-strong) !important;
+  box-shadow: 0 0 28px rgba(var(--gold-rgb), 0.72), 0 14px 32px rgba(var(--black-rgb), 0.85);
+  border-color: rgba(var(--gold-rgb), 0.95) !important;
   animation: tvFocusPulse 2s ease-in-out infinite;
 }
 
 @keyframes tvFocusPulse {
-  0%, 100% { box-shadow: 0 0 32px rgba(200, 147, 60, 0.7), 0 16px 40px rgba(0, 0, 0, 0.85); }
-  50% { box-shadow: 0 0 48px rgba(200, 147, 60, 0.95), 0 20px 48px rgba(0, 0, 0, 0.9); }
+  0%, 100% { box-shadow: 0 0 32px rgba(var(--gold-rgb), 0.7), 0 16px 40px rgba(var(--black-rgb), 0.85); }
+  50% { box-shadow: 0 0 48px rgba(var(--gold-rgb), 0.95), 0 20px 48px rgba(var(--black-rgb), 0.9); }
 }
 
 @keyframes tvChannelPulse {
-  0%, 100% { box-shadow: 0 0 14px rgba(200, 147, 60, 0.45); }
-  50% { box-shadow: 0 0 24px rgba(200, 147, 60, 0.75); }
+  0%, 100% { box-shadow: 0 0 14px rgba(var(--gold-rgb), 0.45); }
+  50% { box-shadow: 0 0 24px rgba(var(--gold-rgb), 0.75); }
 }
 
 /* 顶部栏遥控焦点 */
@@ -2064,15 +2064,15 @@
 .search-box.is-tv-focused,
 .search-btn.is-tv-focused,
 .header-actions .icon-btn.is-tv-focused {
-  outline: 2px solid #c8933c !important;
+  outline: 2px solid var(--accent-strong) !important;
   outline-offset: 2px;
-  box-shadow: 0 0 16px rgba(200, 147, 60, 0.65) !important;
+  box-shadow: 0 0 16px rgba(var(--gold-rgb), 0.65) !important;
   border-radius: 18px;
 }
 
 .nav-tab-btn.is-tv-focused {
-  background: rgba(200, 147, 60, 0.22) !important;
-  color: #fff !important;
+  background: rgba(var(--gold-rgb), 0.22) !important;
+  color: var(--text-inverse) !important;
 }
 
 .brand.is-tv-focused {
@@ -2083,25 +2083,25 @@
 /* 播放器 / 线路 / 剧集分组 / 剧集网格遥控焦点 */
 .player-left.is-tv-focused {
   /* 内嵌 outline 绘制在播放器内容之上，确保视频画面不会遮住焦点框 */
-  outline: 3px solid #c8933c !important;
+  outline: 3px solid var(--accent-strong) !important;
   outline-offset: -3px;
   border-radius: var(--radius-md);
-  box-shadow: 0 0 24px rgba(200, 147, 60, 0.45) !important;
+  box-shadow: 0 0 24px rgba(var(--gold-rgb), 0.45) !important;
 }
 
 .line-tabs button.is-tv-focused,
 .ep-group-tabs button.is-tv-focused,
 .episodes-grid button.is-tv-focused {
-  outline: 2px solid #c8933c !important;
+  outline: 2px solid var(--accent-strong) !important;
   outline-offset: 1px;
-  box-shadow: 0 0 14px rgba(200, 147, 60, 0.6) !important;
-  color: #fff !important;
-  background: rgba(200, 147, 60, 0.25) !important;
+  box-shadow: 0 0 14px rgba(var(--gold-rgb), 0.6) !important;
+  color: var(--text-inverse) !important;
+  background: rgba(var(--gold-rgb), 0.25) !important;
 }
 
 .episodes-grid button.active.is-tv-focused {
   background: var(--accent-gradient) !important;
-  color: #141414 !important;
+  color: var(--text-on-accent) !important;
 }
 
 /* 弹窗内的遥控焦点（追番 / 历史 / 设置）——用 :focus 而非 :focus-visible，
@@ -2112,9 +2112,9 @@
 .modal-overlay :deep(select:focus),
 .modal-overlay :deep(textarea:focus),
 .modal-overlay :deep([tabindex]:focus) {
-  outline: 3px solid #c8933c !important;
+  outline: 3px solid var(--accent-strong) !important;
   outline-offset: 3px;
-  box-shadow: 0 0 18px rgba(200, 147, 60, 0.65) !important;
+  box-shadow: 0 0 18px rgba(var(--gold-rgb), 0.65) !important;
   border-radius: 8px;
 }
 
@@ -2125,8 +2125,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  background: rgba(20, 20, 20, 0.5);
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(var(--surface-rgb), 0.5);
+  border-top: 1px solid rgba(var(--white-rgb), 0.06);
   flex-wrap: wrap;
 }
 
@@ -2148,14 +2148,14 @@
 .iptv-current-title-row h2 {
   font-size: 20px;
   font-weight: 700;
-  color: #fff;
+  color: var(--text-inverse);
   margin: 0;
 }
 
 .iptv-live-tag {
   font-size: 11px;
-  background: #ef4444;
-  color: #fff;
+  background: var(--danger);
+  color: var(--text-inverse);
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 4px;
@@ -2165,24 +2165,24 @@
 
 .iptv-cat-tag {
   font-size: 11px;
-  background: rgba(200, 147, 60, 0.15);
-  border: 1px solid rgba(200, 147, 60, 0.3);
-  color: #e0bc7a;
+  background: rgba(var(--gold-rgb), 0.15);
+  border: 1px solid rgba(var(--gold-rgb), 0.3);
+  color: var(--accent-soft);
   padding: 2px 8px;
   border-radius: 4px;
 }
 
 .iptv-codec-tag {
   font-size: 11px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #9aa0a8;
+  background: rgba(var(--white-rgb), 0.08);
+  color: var(--gray-faint);
   padding: 2px 6px;
   border-radius: 4px;
 }
 
 .iptv-current-desc {
   font-size: 13px;
-  color: #9aa0a8;
+  color: var(--gray-faint);
   margin: 0;
 }
 
@@ -2201,17 +2201,17 @@
   border-radius: 8px;
   font-size: 13px;
   font-weight: 600;
-  color: #c3c8d0;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--gray-lo);
+  background: rgba(var(--white-rgb), 0.06);
+  border: 1px solid rgba(var(--white-rgb), 0.1);
   cursor: pointer;
   transition: all 0.2s;
 }
 
 .iptv-action-btn:hover {
-  background: rgba(200, 147, 60, 0.25);
-  border-color: rgba(200, 147, 60, 0.5);
-  color: #fff;
+  background: rgba(var(--gold-rgb), 0.25);
+  border-color: rgba(var(--gold-rgb), 0.5);
+  color: var(--text-inverse);
 }
 
 /* 待机画面 */
@@ -2222,8 +2222,8 @@
   justify-content: center;
   min-height: 460px;
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(26, 27, 29, 0.6);
+  border: 1px solid rgba(var(--white-rgb), 0.08);
+  background: rgba(var(--panel-rgb), 0.6);
   text-align: center;
   padding: 40px;
 }
@@ -2244,13 +2244,13 @@
 .iptv-standby-content h2 {
   font-size: 20px;
   font-weight: 700;
-  color: #eef0f4;
+  color: var(--text-bright);
   margin: 0;
 }
 
 .iptv-standby-content p {
   font-size: 14px;
-  color: #6e747c;
+  color: var(--text-faint);
   margin: 0;
   line-height: 1.5;
 }
@@ -2261,18 +2261,18 @@
   border-radius: 24px;
   font-size: 14px;
   font-weight: 600;
-  color: #141414;
-  background: #c8933c;
+  color: var(--text-on-accent);
+  background: var(--accent-strong);
   border: none;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 4px 12px rgba(var(--black-rgb), 0.3);
   transition: all 0.2s;
 }
 
 .iptv-play-first-btn:hover {
   transform: translateY(-2px);
-  background: #d6a54c;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+  background: var(--accent-base);
+  box-shadow: 0 6px 16px rgba(var(--black-rgb), 0.4);
 }
 
 /* 超窄手机（<350px）：品牌只留图标 + 版本号，给右侧操作按钮腾出空间 */
@@ -2336,8 +2336,8 @@
     margin-top: 12px;
     padding: 12px;
     border-radius: var(--radius-lg);
-    background: rgba(26, 27, 29, 0.75);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(var(--panel-rgb), 0.75);
+    border: 1px solid rgba(var(--white-rgb), 0.08);
   }
 
   .mobile-quick-head {
@@ -2358,9 +2358,9 @@
     padding: 2px 8px;
     border-radius: 999px;
     font-size: 10.5px;
-    color: #d6a54c;
-    background: rgba(200, 147, 60, 0.12);
-    border: 1px solid rgba(200, 147, 60, 0.3);
+    color: var(--accent-base);
+    background: rgba(var(--gold-rgb), 0.12);
+    border: 1px solid rgba(var(--gold-rgb), 0.3);
     white-space: nowrap;
   }
 
@@ -2369,7 +2369,7 @@
     padding: 4px 0;
     background: transparent;
     border: none;
-    color: #d6a54c;
+    color: var(--accent-base);
     font-size: 12px;
     font-weight: 600;
     white-space: nowrap;
@@ -2391,10 +2391,10 @@
     gap: 8px;
     min-width: 0;
     padding: 7px 9px;
-    background: rgba(255, 255, 255, 0.045);
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(var(--white-rgb), 0.045);
+    border: 1px solid rgba(var(--white-rgb), 0.07);
     border-radius: 12px;
-    color: #cfd4dc;
+    color: var(--gray-mid);
     font-size: 12px;
     text-align: left;
     cursor: pointer;
@@ -2402,13 +2402,13 @@
   }
 
   .mobile-quick-item:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(var(--white-rgb), 0.08);
   }
 
   .mobile-quick-item.is-active {
-    background: rgba(200, 147, 60, 0.16);
-    border-color: rgba(200, 147, 60, 0.5);
-    color: #ffffff;
+    background: rgba(var(--gold-rgb), 0.16);
+    border-color: rgba(var(--gold-rgb), 0.5);
+    color: var(--text-inverse);
   }
 
   .mobile-quick-logo {
@@ -2418,7 +2418,7 @@
     width: 26px;
     height: 26px;
     border-radius: 8px;
-    background: rgba(0, 0, 0, 0.55);
+    background: rgba(var(--black-rgb), 0.55);
     flex-shrink: 0;
     overflow: hidden;
   }
@@ -2448,8 +2448,8 @@
     border-radius: 6px;
     font-size: 9.5px;
     font-weight: 700;
-    color: #141414;
-    background: #c8933c;
+    color: var(--text-on-accent);
+    background: var(--accent-strong);
   }
 }
 
@@ -2472,18 +2472,18 @@
   bottom: max(35px, calc(20px + env(safe-area-inset-bottom, 0px)));
   left: 50%;
   transform: translateX(-50%);
-  z-index: 99999;
+  z-index: var(--z-toast);
   max-width: calc(100vw - 24px);
   text-align: center;
-  background: rgba(20, 20, 20, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  background: rgba(var(--surface-rgb), 0.94);
+  border: 1px solid rgba(var(--white-rgb), 0.16);
+  box-shadow: 0 10px 30px rgba(var(--black-rgb), 0.6);
   padding: 10px 22px;
   border-radius: 30px;
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #ffffff;
+  color: var(--text-inverse);
   font-size: 13.5px;
   pointer-events: none;
   backdrop-filter: blur(16px);
@@ -2561,8 +2561,8 @@
   /* 选台入口按钮：放在播放器工具条最前面，选台不再需要下滑 */
   .mobile-channel-btn {
     display: inline-flex;
-    background: rgba(200, 147, 60, 0.2);
-    border-color: rgba(200, 147, 60, 0.5);
+    background: rgba(var(--gold-rgb), 0.2);
+    border-color: rgba(var(--gold-rgb), 0.5);
     color: #e7c37c;
     font-weight: 700;
   }
@@ -2574,9 +2574,9 @@
     width: 26px;
     height: 26px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    color: #c3c8d0;
+    background: rgba(var(--white-rgb), 0.08);
+    border: 1px solid rgba(var(--white-rgb), 0.12);
+    color: var(--gray-lo);
     font-size: 12px;
     line-height: 1;
   }
@@ -2585,8 +2585,8 @@
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 10000;
-    background: rgba(0, 0, 0, 0.6);
+    z-index: var(--z-drawer);
+    background: rgba(var(--black-rgb), 0.6);
     backdrop-filter: blur(2px);
   }
 
@@ -2610,10 +2610,10 @@
     border-left: none;
     border-right: none;
     border-bottom: none;
-    z-index: 10001;
+    z-index: var(--z-drawer-top);
     transform: translateY(105%);
     transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
-    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 -12px 40px rgba(var(--black-rgb), 0.6);
   }
 
   .iptv-sidebar.is-mobile-open {
@@ -2630,7 +2630,7 @@
     width: 42px;
     height: 4px;
     border-radius: 2px;
-    background: rgba(255, 255, 255, 0.22);
+    background: rgba(var(--white-rgb), 0.22);
   }
 
   .iptv-sidebar-header {
@@ -2751,11 +2751,11 @@
   position: relative;
   border-radius: 18px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(var(--white-rgb), 0.09);
   background: #141518;
   margin-bottom: 24px;
   min-height: 260px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 20px 50px rgba(var(--black-rgb), 0.55);
 }
 
 .hero-backdrop {
@@ -2803,7 +2803,7 @@
 .hero-tag-hot {
   font-size: 11px;
   font-weight: 700;
-  color: #141414;
+  color: var(--text-on-accent);
   background: var(--accent-gradient);
   padding: 3px 10px;
   border-radius: 999px;
@@ -2812,9 +2812,9 @@
 
 .hero-tag-meta {
   font-size: 11.5px;
-  color: #d6dae2;
-  background: rgba(255, 255, 255, 0.09);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--gray-text);
+  background: rgba(var(--white-rgb), 0.09);
+  border: 1px solid rgba(var(--white-rgb), 0.1);
   padding: 2px 9px;
   border-radius: 999px;
 }
@@ -2824,8 +2824,8 @@
   font-weight: 800;
   line-height: 1.2;
   letter-spacing: -0.4px;
-  color: #ffffff;
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.5);
+  color: var(--text-inverse);
+  text-shadow: 0 2px 14px rgba(var(--black-rgb), 0.5);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -2858,16 +2858,16 @@
   padding: 0 22px;
   border-radius: 999px;
   background: var(--accent-gradient);
-  color: #141414;
+  color: var(--text-on-accent);
   font-size: 14px;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 8px 22px rgba(200, 147, 60, 0.35);
+  box-shadow: 0 8px 22px rgba(var(--gold-rgb), 0.35);
 }
 
 .hero-play-btn:hover {
   transform: translateY(-2px);
-  box-shadow: 0 12px 26px rgba(200, 147, 60, 0.45);
+  box-shadow: 0 12px 26px rgba(var(--gold-rgb), 0.45);
 }
 
 .hero-fav-btn {
@@ -2877,9 +2877,9 @@
   height: 40px;
   padding: 0 18px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #eef0f4;
+  background: rgba(var(--white-rgb), 0.08);
+  border: 1px solid rgba(var(--white-rgb), 0.16);
+  color: var(--text-bright);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -2887,12 +2887,12 @@
 }
 
 .hero-fav-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(var(--white-rgb), 0.16);
 }
 
 .hero-fav-btn.active {
-  background: rgba(200, 147, 60, 0.22);
-  border-color: rgba(200, 147, 60, 0.55);
+  background: rgba(var(--gold-rgb), 0.22);
+  border-color: rgba(var(--gold-rgb), 0.55);
   color: #f3d08a;
 }
 
@@ -2904,8 +2904,8 @@
   overflow: hidden;
   flex-shrink: 0;
   cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.7);
+  border: 1px solid rgba(var(--white-rgb), 0.18);
+  box-shadow: 0 18px 40px rgba(var(--black-rgb), 0.7);
   transition: transform 0.3s ease;
 }
 
@@ -2922,12 +2922,12 @@
 .hero-poster-play {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(var(--black-rgb), 0.35);
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 28px;
-  color: #fff;
+  color: var(--text-inverse);
   opacity: 0;
   transition: opacity 0.25s ease;
 }
@@ -2950,8 +2950,8 @@
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  color: #d6dae2;
+  background: rgba(var(--white-rgb), 0.08);
+  color: var(--gray-text);
   font-size: 16px;
   line-height: 1;
   display: inline-flex;
@@ -2961,8 +2961,8 @@
 }
 
 .hero-arrow-btn:hover {
-  background: rgba(200, 147, 60, 0.35);
-  color: #fff;
+  background: rgba(var(--gold-rgb), 0.35);
+  color: var(--text-inverse);
 }
 
 .hero-dots {
@@ -2975,7 +2975,7 @@
   width: 14px;
   height: 4px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(var(--white-rgb), 0.22);
   cursor: pointer;
   transition: all 0.25s ease;
 }
@@ -3000,12 +3000,12 @@
 .rail-header h3 {
   font-size: 16px;
   font-weight: 700;
-  color: #eef0f4;
+  color: var(--text-bright);
 }
 
 .rail-more-btn {
   background: transparent;
-  color: #d6a54c;
+  color: var(--accent-base);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -3034,7 +3034,7 @@
 
 .continue-card:hover {
   transform: translateY(-3px);
-  border-color: rgba(200, 147, 60, 0.45);
+  border-color: rgba(var(--gold-rgb), 0.45);
 }
 
 .continue-thumb {
@@ -3059,7 +3059,7 @@
   height: 26px;
   border-radius: 50%;
   background: rgba(20, 20, 22, 0.8);
-  border: 1px solid rgba(200, 147, 60, 0.6);
+  border: 1px solid rgba(var(--gold-rgb), 0.6);
   color: #e6c27a;
   font-size: 11px;
   padding-left: 2px;
@@ -3074,7 +3074,7 @@
   right: 0;
   bottom: 0;
   height: 3px;
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(var(--white-rgb), 0.16);
 }
 
 .continue-progress-fill {
@@ -3089,7 +3089,7 @@
 .continue-title {
   font-size: 13px;
   font-weight: 600;
-  color: #eef0f4;
+  color: var(--text-bright);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3134,29 +3134,29 @@
   border-radius: 999px;
   font-size: 12.5px;
   font-weight: 600;
-  color: #a8aeb8;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--gray-dim);
+  background: rgba(var(--white-rgb), 0.05);
+  border: 1px solid rgba(var(--white-rgb), 0.08);
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.2s ease;
 }
 
 .vod-cat-pill:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  background: rgba(var(--white-rgb), 0.1);
+  color: var(--text-inverse);
 }
 
 .vod-cat-pill.active {
   background: var(--accent-gradient);
-  color: #141414;
+  color: var(--text-on-accent);
   border-color: transparent;
 }
 
 .vod-cat-pill.is-tv-focused {
   outline: 2.5px solid #f5d084 !important;
   outline-offset: 2px;
-  box-shadow: 0 0 14px rgba(200, 147, 60, 0.7) !important;
+  box-shadow: 0 0 14px rgba(var(--gold-rgb), 0.7) !important;
 }
 
 .empty-reset-btn {
@@ -3164,7 +3164,7 @@
   padding: 8px 20px;
   border-radius: 999px;
   background: var(--accent-gradient);
-  color: #141414;
+  color: var(--text-on-accent);
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
@@ -3172,18 +3172,18 @@
 
 /* ==================== 播放页详情与选集增强 ==================== */
 .tag-type {
-  color: #e0bc7a;
-  background: rgba(200, 147, 60, 0.14);
+  color: var(--accent-soft);
+  background: rgba(var(--gold-rgb), 0.14);
 }
 
 .tag-remarks {
   color: #86efac;
-  background: rgba(34, 197, 94, 0.12);
+  background: rgba(var(--success-rgb), 0.12);
 }
 
 .cast-line {
   font-size: 11.5px;
-  color: #a8aeb8;
+  color: var(--gray-dim);
   margin-bottom: 6px;
   white-space: nowrap;
   overflow: hidden;
@@ -3205,7 +3205,7 @@
 
 .desc-toggle-btn {
   background: transparent;
-  color: #d6a54c;
+  color: var(--accent-base);
   font-size: 11px;
   font-weight: 600;
   padding: 0;
@@ -3219,9 +3219,9 @@
 }
 
 .ep-sort-btn {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #cfd4dc;
+  background: rgba(var(--white-rgb), 0.06);
+  border: 1px solid rgba(var(--white-rgb), 0.1);
+  color: var(--gray-mid);
   font-size: 11px;
   font-weight: 600;
   padding: 3px 9px;
@@ -3231,9 +3231,9 @@
 }
 
 .ep-sort-btn:hover {
-  background: rgba(200, 147, 60, 0.22);
-  border-color: rgba(200, 147, 60, 0.45);
-  color: #fff;
+  background: rgba(var(--gold-rgb), 0.22);
+  border-color: rgba(var(--gold-rgb), 0.45);
+  color: var(--text-inverse);
 }
 
 .ep-playing-mark {
@@ -3251,7 +3251,7 @@
 /* ==================== 直播页收藏与导视工具栏 ==================== */
 .iptv-empty-sub {
   font-size: 11.5px;
-  color: #6e747c;
+  color: var(--text-faint);
   text-align: center;
 }
 
@@ -3267,12 +3267,12 @@
   bottom: 8px;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: #c8933c;
+  background: var(--accent-strong);
 }
 
 .iptv-fav-star {
   background: transparent;
-  color: #6e747c;
+  color: var(--text-faint);
   font-size: 14px;
   line-height: 1;
   padding: 4px;
@@ -3281,8 +3281,8 @@
 }
 
 .iptv-fav-star:hover {
-  color: #e0bc7a;
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--accent-soft);
+  background: rgba(var(--white-rgb), 0.06);
 }
 
 .iptv-fav-star.is-starred {
@@ -3301,8 +3301,8 @@
   width: 44px;
   height: 44px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(var(--white-rgb), 0.06);
+  border: 1px solid rgba(var(--white-rgb), 0.1);
   padding: 5px;
   display: flex;
   align-items: center;
@@ -3322,20 +3322,20 @@
 }
 
 .iptv-action-btn.is-fav-active {
-  background: rgba(234, 179, 8, 0.16);
-  border-color: rgba(234, 179, 8, 0.45);
+  background: rgba(var(--warning-rgb), 0.16);
+  border-color: rgba(var(--warning-rgb), 0.45);
   color: #fde047;
 }
 
 .iptv-action-btn.fullscreen-btn {
   background: var(--accent-gradient);
   border-color: transparent;
-  color: #141414;
+  color: var(--text-on-accent);
 }
 
 .iptv-action-btn.fullscreen-btn:hover {
   opacity: 0.92;
-  color: #141414;
+  color: var(--text-on-accent);
 }
 
 @media (max-width: 900px) {
@@ -3497,8 +3497,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(var(--white-rgb), 0.025);
+  border: 1px solid rgba(var(--white-rgb), 0.06);
   padding: 12px;
   border-radius: 12px;
   overflow: hidden;
@@ -3513,9 +3513,9 @@
   width: 100%;
   padding: 7px 10px;
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #eef0f4;
+  background: rgba(var(--black-rgb), 0.35);
+  border: 1px solid rgba(var(--white-rgb), 0.1);
+  color: var(--text-bright);
   font-size: 12.5px;
 }
 
@@ -3535,22 +3535,22 @@
   width: 100%;
   padding: 7px 10px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  color: #e6e9f0;
+  background: rgba(var(--white-rgb), 0.04);
+  border: 1px solid rgba(var(--white-rgb), 0.06);
+  color: var(--gray-hi);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
 
 .live-ch-btn:hover {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(var(--white-rgb), 0.09);
 }
 
 .live-ch-btn.active {
-  background: rgba(200, 147, 60, 0.2);
-  border-color: rgba(200, 147, 60, 0.55);
-  color: #ffffff;
+  background: rgba(var(--gold-rgb), 0.2);
+  border-color: rgba(var(--gold-rgb), 0.55);
+  color: var(--text-inverse);
 }
 
 .live-ch-logo {
@@ -3558,7 +3558,7 @@
   height: 28px;
   border-radius: 6px;
   object-fit: contain;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(var(--black-rgb), 0.35);
   padding: 2px;
   flex-shrink: 0;
 }
@@ -3575,7 +3575,7 @@
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #c3c8d0;
+  background: rgba(var(--white-rgb), 0.08);
+  color: var(--gray-lo);
   flex-shrink: 0;
 }

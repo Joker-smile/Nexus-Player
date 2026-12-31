@@ -103,7 +103,7 @@ const close = () => {
   display: flex;
   justify-content: center;
   align-items: center;
-  z-index: 999999;
+  z-index: var(--z-modal-top);
   padding: 20px;
 }
 

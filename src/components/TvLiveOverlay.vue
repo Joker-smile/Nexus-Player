@@ -573,7 +573,7 @@ onBeforeUnmount(() => {
   pointer-events: none;
   position: fixed;
   inset: 0;
-  z-index: 9999;
+  z-index: var(--z-titlebar);
 }
 
 /* 全屏模式下的顶部悬浮快捷控制条 (鼠标/触控可见) */
@@ -591,7 +591,7 @@ onBeforeUnmount(() => {
   border-radius: 30px;
   backdrop-filter: blur(20px);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
-  z-index: 10000;
+  z-index: var(--z-drawer);
   pointer-events: auto;
 }
 
@@ -759,7 +759,7 @@ onBeforeUnmount(() => {
   inset: 0;
   background: rgba(0, 0, 0, 0.4);
   pointer-events: auto;
-  z-index: 10000;
+  z-index: var(--z-drawer);
 }
 
 .tv-channel-drawer {
@@ -1045,7 +1045,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 10001;
+  z-index: var(--z-drawer-top);
   pointer-events: auto;
 }
 

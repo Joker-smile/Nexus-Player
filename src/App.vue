@@ -179,12 +179,14 @@
           :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'settings' }"
           @click="showSettingsModal = true"
           title="配置视频源"
+          aria-label="配置视频源"
         >⚙️ <span class="btn-label">设置</span></button>
         <button
           class="icon-btn cache-entry-btn"
           :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'cache' }"
           @click="showCacheManagerModal = true"
           title="查看已缓存的视频（可离线播放）"
+          aria-label="查看已缓存的视频"
         >
           🗂 <span class="btn-label">缓存</span>
           <span class="nav-badge cache-badge" v-if="cachedDoneCount > 0">{{ cachedDoneCount }}</span>
@@ -194,6 +196,7 @@
           :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'favorites' }"
           @click="openFavoritesModal"
           title="查看我的追番收藏"
+          aria-label="查看我的追番收藏"
         >
           ❤️ <span class="btn-label">追番</span> <span class="nav-badge">{{ favoritesCount }}</span>
         </button>
@@ -202,6 +205,7 @@
           :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'history' }"
           @click="openHistoryModal"
           title="查看观看历史记录"
+          aria-label="查看观看历史记录"
         >
           🕒 <span class="btn-label">历史</span> <span class="nav-badge" v-if="historyCount > 0">{{ historyCount }}</span>
         </button>
@@ -210,6 +214,7 @@
           :class="{ 'is-tv-focused': isTvFocusActive && vodFocusArea === 'header' && headerFocusKey === 'latest' }"
           @click="goHome"
           title="刷新全网最新更新"
+          aria-label="刷新全网最新更新"
         >✨ <span class="btn-label">最近更新</span></button>
       </div>
     </header>
@@ -372,7 +377,7 @@
                 <span class="hero-tag-meta" v-if="activeHeroSlide.remarks">{{ activeHeroSlide.remarks }}</span>
               </div>
               <h2 class="hero-title">{{ activeHeroSlide.title }}</h2>
-              <p class="hero-desc">
+              <p class="hero-desc selectable">
                 {{ activeHeroSlide.desc || (activeHeroSlide.actor ? '主演：' + activeHeroSlide.actor : '全网精选高清专线 · 点击立即开播') }}
               </p>
               <div class="hero-actions">
@@ -595,7 +600,7 @@
     <transition name="toast-fade">
       <div v-if="toastMessage" class="global-toast-banner glass-panel">
         <span class="toast-icon">ℹ️</span>
-        <span class="toast-text">{{ toastMessage }}</span>
+        <span class="toast-text selectable">{{ toastMessage }}</span>
       </div>
     </transition>
   </div>
@@ -912,6 +917,10 @@ const resumeHeroAutoplay = () => {
 };
 
 const startHeroAutoplay = () => {
+  // 系统开启「减少动态效果」时不自动轮播（手动切换仍可用）
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    return;
+  }
   if (heroAutoplayTimer) clearInterval(heroAutoplayTimer);
   heroAutoplayTimer = setInterval(() => {
     if (!isHeroPaused.value && currentNavMode.value === 'vod' && !activeVideo.value && !searchKeyword.value.trim() && heroSlides.value.length > 1) {
