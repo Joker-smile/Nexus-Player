@@ -2,7 +2,7 @@
 
 > **基于 Electron 45 + Vue 3 + Vite + ArtPlayer 5 + HLS.js + Capacitor 构建的高性能全平台桌面与移动端播放器。**
 
-[![Version](https://img.shields.io/badge/version-1.0.27-6366f1.svg)](README.md)
+[![Version](https://img.shields.io/badge/version-1.0.28-6366f1.svg)](README.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android-blue.svg)](README.md)
 [![Electron](https://img.shields.io/badge/Electron-45.2.2-9061f9.svg)](README.md)
 [![Vue](https://img.shields.io/badge/Vue-3.4-42b883.svg)](README.md)
