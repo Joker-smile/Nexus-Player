@@ -228,6 +228,11 @@ export class TvRemoteService {
     // 如果当前焦点位于文本输入框，则允许原生打字
     const activeEl = document.activeElement as HTMLElement | null;
     if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+      // 输入法组合中的按键（拼音候选选择/确认，安卓常见 keyCode 229）属于输入法本身，
+      // 页面不能 blur 输入框，否则会打断候选词提交、让正在输入的文字消失
+      if (e.isComposing || e.keyCode === 229) {
+        return;
+      }
       if (e.key === 'Escape') {
         activeEl.blur();
         e.preventDefault();

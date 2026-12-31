@@ -51,11 +51,13 @@
           ref="searchInputRef"
           v-model="searchKeyword"
           @input="handleSearchInput"
+          @compositionstart="handleSearchCompositionStart"
+          @compositionend="handleSearchCompositionEnd"
           @focus="handleSearchFocus"
           @blur="handleSearchBlur"
-          @keydown.enter.prevent="handleEnterSearch"
-          @keydown.up.prevent="handleSearchKeydown($event, -1)"
-          @keydown.down.prevent="handleSearchKeydown($event, 1)"
+          @keydown.enter="handleEnterSearch"
+          @keydown.up="handleSearchKeydown($event, -1)"
+          @keydown.down="handleSearchKeydown($event, 1)"
           @keydown.esc.prevent="closeSearchSuggestions"
           type="text"
           placeholder="搜索全网影视、动漫、纪录片..."
@@ -611,6 +613,7 @@ import {
   type SearchSuggestion,
   type HighlightSegment,
 } from './utils/searchSuggestions';
+import { isImeComposingKeyEvent, isImeConfirmEnter } from './utils/ime';
 import type { LiveChannel, LiveCategory } from './types/live';
 import { LiveTvService } from './services/liveTvService';
 import { TVBUS_UNSUPPORTED_MESSAGE, TvBusService, type TvBusEvent } from './services/tvBusService';
@@ -1120,7 +1123,22 @@ const handleSearchFocus = () => {
   }
 };
 
+// 输入法组合状态：拼音候选未提交前，不写回输入框、不发联想、不响应确认用的 Enter
+let isSearchComposing = false;
+let searchCompositionEndedAt = 0;
+
+const handleSearchCompositionStart = () => {
+  isSearchComposing = true;
+};
+
+const handleSearchCompositionEnd = () => {
+  isSearchComposing = false;
+  searchCompositionEndedAt = Date.now();
+};
+
 const handleSearchBlur = () => {
+  // 失焦即结束输入法组合状态（安卓收起键盘会中断候选词提交）
+  isSearchComposing = false;
   // 延迟关闭，保证鼠标点击提示项/删除按钮时事件先触发
   setTimeout(() => {
     suggestionsVisible.value = false;
@@ -1129,18 +1147,24 @@ const handleSearchBlur = () => {
 };
 
 const handleSearchInput = (e: Event) => {
-  searchKeyword.value = (e.target as HTMLInputElement).value;
+  if (isSearchComposing || (e as InputEvent)?.isComposing) {
+    // 正在输入拼音/候选词：交给 v-model 自己的组合期保护，避免任何写回打断输入法
+    return;
+  }
+  const value = (e.target as HTMLInputElement).value;
+  searchKeyword.value = value;
   activeSuggestionIndex.value = -1;
   suggestionsVisible.value = true;
-  scheduleRemoteSuggestions(searchKeyword.value);
+  scheduleRemoteSuggestions(value);
 };
 
 const handleSearchKeydown = (e: KeyboardEvent, delta: number) => {
+  if (isImeComposingKeyEvent(e, isSearchComposing)) return;
+  e.preventDefault();
   if (!suggestionsVisible.value || activeSuggestionList.value.length === 0) {
     searchInputRef.value?.blur();
     return;
   }
-  e.preventDefault();
   const total = activeSuggestionList.value.length;
   let next = activeSuggestionIndex.value + delta;
   if (next < 0) next = total - 1;
@@ -2053,7 +2077,13 @@ const getQueryText = (): string => {
 };
 
 // 软键盘/键盘回车搜索
-const handleEnterSearch = (e: Event) => {
+const handleEnterSearch = (e: KeyboardEvent) => {
+  // 输入法确认候选词的 Enter（安卓上常在 compositionend 之后派发）：不能当作搜索，
+  // 否则 blur 会打断输入法提交，刚打的字就「自己消失」了
+  if (isImeConfirmEnter(e, { isComposing: isSearchComposing, compositionEndedAt: searchCompositionEndedAt })) {
+    return;
+  }
+  e.preventDefault();
   const target = e.target as HTMLElement;
   if (suggestionsVisible.value && activeSuggestionIndex.value >= 0) {
     const item = activeSuggestionList.value[activeSuggestionIndex.value];
